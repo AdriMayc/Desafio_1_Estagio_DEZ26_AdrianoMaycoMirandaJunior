@@ -13,6 +13,11 @@ arquivos versionados.
 
 `bedrock:InvokeModel` não está incluído até a confirmação do modelo liberado e
 seu ARN. Nenhum papel recebe ações administrativas, `Action: "*"` ou
-`Resource: "*"`. Estes documentos ainda não criam papéis nem aplicam permissões
-na conta AWS.
+`Resource: "*"`.
+
+`python -m infra.implantar_iam` faz somente a validação de identidade por padrão.
+Use `--criar-papeis` para criar ou atualizar apenas `ht-ingestao-role` e
+`ht-processamento-role`. O script recusa papéis existentes sem as tags do
+projeto, com política de confiança divergente ou com permissões adicionais.
+O papel de assistente e qualquer permissão Bedrock permanecem fora desta etapa.
 

@@ -13,6 +13,7 @@
 ├── infra/
 │   ├── config.py         # nomes e parâmetros (única fonte)
 │   ├── implantar.py
+│   ├── implantar_iam.py  # papéis IAM das Lambdas
 │   ├── remover.py
 │   └── politicas/        # JSON das políticas IAM
 ├── src/
