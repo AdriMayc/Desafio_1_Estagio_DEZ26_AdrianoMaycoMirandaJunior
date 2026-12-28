@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from botocore import UNSIGNED
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from botocore.stub import ANY, Stubber
 
@@ -233,8 +235,7 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
     s3 = boto3.client(
         "s3",
         region_name=REGIAO,
-        aws_access_key_id="test",
-        aws_secret_access_key="test",
+        config=Config(signature_version=UNSIGNED),
     )
 
     with Stubber(s3) as stubber:
