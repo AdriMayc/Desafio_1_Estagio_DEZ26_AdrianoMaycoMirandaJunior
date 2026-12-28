@@ -10,7 +10,12 @@ import pyarrow as pa
 from botocore.client import BaseClient
 from botocore.exceptions import BotoCoreError, ClientError
 
-from infra.config import NOME_PROCESSAMENTO, PIPELINE_VERSION
+from infra.config import (
+    CORPUS_PREFIX,
+    METADADOS_KEY,
+    NOME_PROCESSAMENTO,
+    PIPELINE_VERSION,
+)
 from src.processamento.extrair import (
     MetadadoDocumento,
     SecaoDocumento,
@@ -23,8 +28,6 @@ from src.observabilidade import registrar_evento
 
 _registrar = partial(registrar_evento, NOME_PROCESSAMENTO)
 
-METADADOS_KEY = "raw/metadados.csv"
-CORPUS_PREFIX = "raw/corpus/"
 DOCUMENTOS_KEY = "trusted/documentos/documentos.parquet"
 CHUNKS_PREFIX = "trusted/chunks/status="
 CONTROLE_PREFIX = "trusted/_controle/"

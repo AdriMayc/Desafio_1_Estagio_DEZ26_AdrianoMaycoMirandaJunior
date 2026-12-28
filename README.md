@@ -32,11 +32,13 @@ A implementação deve seguir, nesta ordem:
 │   ├── observabilidade.py  Logs JSON compartilhados
 │   ├── assistente/
 │   │   ├── handler.py
-│   │   ├── buscar.py       Código original a integrar sem alteração
-│   │   └── responder.py
+│   │   ├── buscar.py       Busca TF-IDF original
+│   │   ├── indexar.py      Preparação fiel dos chunks do notebook
+│   │   └── responder.py    Modos extrativo e gerado
 │   ├── processamento/
 │   │   ├── handler.py
-│   │   └── extrair.py
+│   │   ├── extrair.py
+│   │   └── metadados.py   Validação compartilhada do CSV
 │   └── verificacao/
 │       ├── qualidade.py
 │       └── reconciliar.py
@@ -52,6 +54,37 @@ A implementação deve seguir, nesta ordem:
 - 46 seções identificadas por `##`.
 - `POL-004` está revogada e não deve participar do ranqueamento.
 - `P10` não possui resposta no corpus e deve retornar `nao_encontrado`.
+
+## Assistente local
+
+O assistente recupera os chunks com a função `buscar()` do notebook original,
+mantendo o TF-IDF, a ordenação e o filtro de vigência. O threshold permanece em
+`0.30`; abaixo dele a resposta padrão é retornada sem invocar o Bedrock. Acima
+dele, o modo `extrativo` devolve o trecho e o modo `gerado` envia somente esse
+trecho e a pergunta ao Nova Lite, preservando fonte, score e status.
+O handler baixa os objetos de `raw/` para `/tmp`, guarda o índice em memória e
+recarrega quando os ETags dos metadados ou documentos mudam.
+
+Os testes locais usam corpus e metadados do repositório, S3 simulado e Bedrock
+mockado; não fazem chamadas à AWS:
+
+```powershell
+python -m pytest -q tests\test_assistente_responder.py
+```
+
+O teste verifica as dez perguntas do gabarito e os formatos extrativo/gerado.
+Isso não substitui uma avaliação de qualidade com Nova Lite real, que depende da
+autorização da turma e da implantação.
+
+O empacotador local também gera os ZIPs para Python 3.13/Linux:
+
+```powershell
+python -m infra.empacotar_lambdas --architecture x86_64
+```
+
+O pacote local de `ht-assistente` foi validado com 59,48 MiB compactados e
+195,78 MiB descompactados. Como excede 50 MiB, a implantação deverá obter o
+código por S3; nenhum upload foi feito. Os ZIPs ficam em `dist/lambda/`.
 
 ## Estimativa preliminar do bucket S3
 
@@ -105,10 +138,11 @@ ser registrados antes da implantação. Logs do projeto ficam nos grupos
 `/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e
 `/aws/lambda/ht-assistente`.
 
-## Pendente
+## Pendente para AWS
 
-- Receber o código original de `buscar()` e seu threshold, sem alterações; depois integrar o handler com os modos e os cinco campos exigidos.
 - Confirmar que Nova Lite está liberado pela turma e habilitado para inferência na conta.
 - Confirmar que a ferramenta de IA utilizada é liberada pela turma.
-- Criar os recursos AWS e executar a carga.
+- Incluir `ht-assistente` no provisionador, habilitar a permissão mínima do Bedrock e dar suporte à implantação do ZIP via S3.
+- Implantar as funções, enviar os insumos e avaliar as dez respostas com o modelo real.
+- Atualizar custo e latência com os parâmetros finais da terceira Lambda; concluir evidências AWS, reflexão e PR.
 

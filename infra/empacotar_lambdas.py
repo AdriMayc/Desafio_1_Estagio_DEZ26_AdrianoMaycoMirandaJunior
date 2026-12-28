@@ -25,7 +25,19 @@ AVISO_ZIP_BYTES = LIMITE_ZIP_BYTES * 85 // 100
 _HANDLERS = {
     "ht-ingestao": "src.ingestao.handler.handler",
     "ht-processamento": "src.processamento.handler.handler",
+    "ht-assistente": "src.assistente.handler.handler",
 }
+_DEPENDENCIAS_ASSISTENTE = (
+    "cloudpickle",
+    "joblib",
+    "narwhals",
+    "numpy",
+    "pandas",
+    "scikit-learn",
+    "scipy",
+    "threadpoolctl",
+    "tzdata",
+)
 _ARQUIVOS_CODIGO = {
     "ht-ingestao": (
         "infra/config.py",
@@ -40,12 +52,41 @@ _ARQUIVOS_CODIGO = {
         "src/observabilidade.py",
         "src/processamento/__init__.py",
         "src/processamento/extrair.py",
+        "src/processamento/metadados.py",
         "src/processamento/handler.py",
+    ),
+    "ht-assistente": (
+        "infra/config.py",
+        "src/__init__.py",
+        "src/observabilidade.py",
+        "src/assistente/__init__.py",
+        "src/assistente/buscar.py",
+        "src/assistente/handler.py",
+        "src/assistente/indexar.py",
+        "src/assistente/responder.py",
+        "src/processamento/__init__.py",
+        "src/processamento/metadados.py",
     ),
 }
 _RAIZES_PERMITIDAS = {
     "ht-ingestao": {"infra", "src"},
     "ht-processamento": {"infra", "src", "pyarrow", "pyarrow.libs"},
+    "ht-assistente": {
+        "infra",
+        "src",
+        "cloudpickle",
+        "joblib",
+        "narwhals",
+        "numpy",
+        "numpy.libs",
+        "pandas",
+        "scipy",
+        "scipy.libs",
+        "sklearn",
+        "scikit_learn.libs",
+        "threadpoolctl.py",
+        "tzdata",
+    },
 }
 _PACOTES_FORNECIDOS_PELO_RUNTIME = {
     "boto3",
@@ -140,6 +181,70 @@ def _instalar_pyarrow_linux(
         )
 
 
+def _requisitos_assistente(raiz_projeto: Path) -> tuple[str, ...]:
+    linhas = [
+        linha.strip()
+        for linha in (raiz_projeto / "requirements.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if linha.strip() and not linha.lstrip().startswith("#")
+    ]
+    requisitos: list[str] = []
+    for dependencia in _DEPENDENCIAS_ASSISTENTE:
+        correspondencias = [
+            linha
+            for linha in linhas
+            if linha.lower().startswith(f"{dependencia.lower()}==")
+        ]
+        if len(correspondencias) != 1:
+            raise RuntimeError(
+                f"requirements.txt deve fixar uma única versão de "
+                f"{dependencia} usando {dependencia}==<versão>."
+            )
+        requisitos.append(correspondencias[0])
+    return tuple(requisitos)
+
+
+def _instalar_assistente_linux(
+    arquitetura: str,
+    destino: Path,
+    raiz_projeto: Path,
+) -> None:
+    comando = [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--target",
+        str(destino),
+        "--no-deps",
+        "--only-binary=:all:",
+        "--platform",
+        _plataforma_linux(arquitetura),
+        "--implementation",
+        "cp",
+        "--python-version",
+        PYTHON_VERSION,
+        "--abi",
+        "cp313",
+        *_requisitos_assistente(raiz_projeto),
+    ]
+    destino.mkdir(parents=True, exist_ok=True)
+    resultado = subprocess.run(
+        comando,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if resultado.returncode:
+        detalhe = resultado.stderr.strip() or resultado.stdout.strip()
+        raise RuntimeError(
+            f"Falha ao obter dependências do assistente para Linux/"
+            f"Python {PYTHON_VERSION}/{arquitetura}; pip terminou com código "
+            f"{resultado.returncode}: {detalhe}"
+        )
+
+
 def _motivo_arquivo_proibido(caminho: str) -> str | None:
     partes = PurePosixPath(caminho).parts
     partes_lower = {parte.lower() for parte in partes}
@@ -220,6 +325,52 @@ def _adicionar_pyarrow(
     return excluidos
 
 
+def _raiz_assistente_permitida(raiz: str) -> bool:
+    if raiz in _RAIZES_PERMITIDAS["ht-assistente"]:
+        return True
+    if not raiz.endswith(".dist-info"):
+        return False
+    nome_distribuicao = raiz[: -len(".dist-info")].rsplit("-", 1)[0]
+    return nome_distribuicao.replace("_", "-").lower() in _DEPENDENCIAS_ASSISTENTE
+
+
+def _adicionar_assistente(
+    arquivos: dict[str, bytes],
+    diretorio_dependencias: Path,
+) -> int:
+    excluidos = 0
+    for caminho in sorted(diretorio_dependencias.rglob("*")):
+        if caminho.is_symlink():
+            raise RuntimeError(
+                f"Dependências do assistente contêm link simbólico inesperado: {caminho}"
+            )
+        if not caminho.is_file():
+            continue
+
+        nome = caminho.relative_to(diretorio_dependencias).as_posix()
+        if PurePosixPath(nome).parts[0] == "bin":
+            excluidos += 1
+            continue
+        motivo = _motivo_arquivo_proibido(nome)
+        if motivo is not None:
+            if motivo in _MOTIVOS_EXCLUIVEIS_DA_WHEEL:
+                excluidos += 1
+                continue
+            raise RuntimeError(
+                f"Dependência do assistente contém arquivo proibido ({motivo}): {nome}"
+            )
+
+        raiz = PurePosixPath(nome).parts[0]
+        if not _raiz_assistente_permitida(raiz):
+            raise RuntimeError(
+                f"Dependência do assistente instalou arquivo inesperado: {nome}"
+            )
+        if nome in arquivos:
+            raise RuntimeError(f"Arquivo duplicado no pacote: {nome}")
+        arquivos[nome] = caminho.read_bytes()
+    return excluidos
+
+
 def _modulo_existe(nome: str, nomes: set[str]) -> bool:
     caminho = nome.replace(".", "/")
     return f"{caminho}.py" in nomes or f"{caminho}/__init__.py" in nomes
@@ -286,6 +437,11 @@ def _validar_estrutura(
             and raiz.startswith("pyarrow-")
             and raiz.endswith(".dist-info")
         )
+        and not (
+            nome_pacote == "ht-assistente"
+            and raiz.endswith(".dist-info")
+            and _raiz_assistente_permitida(raiz)
+        )
     }
     if inesperadas:
         raise RuntimeError(
@@ -333,6 +489,46 @@ def _validar_estrutura(
                 "O ZIP não contém extensão PyArrow Linux CPython 3.13 "
                 f"compatível com {arquitetura}."
             )
+    if nome_pacote == "ht-assistente":
+        raizes_dependencias = {
+            PurePosixPath(nome).parts[0] for nome in nomes
+        }
+        dependencias_ausentes = {
+            "cloudpickle",
+            "joblib",
+            "narwhals",
+            "numpy",
+            "numpy.libs",
+            "pandas",
+            "scipy",
+            "scipy.libs",
+            "sklearn",
+            "scikit_learn.libs",
+            "threadpoolctl.py",
+            "tzdata",
+        } - raizes_dependencias
+        if dependencias_ausentes:
+            raise RuntimeError(
+                "Dependências ausentes no ZIP do assistente: "
+                f"{', '.join(sorted(dependencias_ausentes))}."
+            )
+
+        sufixo = {
+            "x86_64": "x86_64-linux-gnu.so",
+            "arm64": "aarch64-linux-gnu.so",
+        }[arquitetura]
+        for raiz in ("numpy/", "scipy/", "sklearn/"):
+            extensao_alvo = any(
+                nome.startswith(raiz)
+                and "cpython-313" in nome.lower()
+                and nome.lower().endswith(sufixo)
+                for nome in nomes
+            )
+            if not extensao_alvo:
+                raise RuntimeError(
+                    f"O ZIP do assistente não contém extensão Linux CPython 3.13 "
+                    f"compatível para {raiz.rstrip('/')} ({arquitetura})."
+                )
     _validar_imports_locais(arquivos)
 
 
@@ -406,6 +602,7 @@ def _validar_limite_extraido(bytes_descompactados: int, nome_pacote: str) -> Non
 
 
 InstaladorPyArrow = Callable[[str, Path, Path], None]
+InstaladorAssistente = Callable[[str, Path, Path], None]
 
 
 def empacotar_lambdas(
@@ -415,12 +612,14 @@ def empacotar_lambdas(
     diretorio_saida: Path | None = None,
     diretorio_temporario: Path | None = None,
     instalador_pyarrow: InstaladorPyArrow | None = None,
+    instalador_assistente: InstaladorAssistente | None = None,
 ) -> list[ResultadoPacote]:
     _plataforma_linux(arquitetura)
     raiz = raiz_projeto or Path(__file__).resolve().parents[1]
     saida = diretorio_saida or raiz / "dist" / "lambda"
     temporario = diretorio_temporario or raiz / ".lambda-build"
-    instalador = instalador_pyarrow or _instalar_pyarrow_linux
+    instalador_arrow = instalador_pyarrow or _instalar_pyarrow_linux
+    instalador_ml = instalador_assistente or _instalar_assistente_linux
     temporario.mkdir(parents=True, exist_ok=True)
     saida.mkdir(parents=True, exist_ok=True)
 
@@ -429,18 +628,24 @@ def empacotar_lambdas(
         dir=temporario,
     ) as staging_dir:
         staging = Path(staging_dir)
-        diretorio_pyarrow = staging / "dependencias"
-        instalador(arquitetura, diretorio_pyarrow, raiz)
-
         pacotes_staging: list[tuple[Path, Path, ResultadoPacote]] = []
-        for nome_pacote in ("ht-ingestao", "ht-processamento"):
+        for nome_pacote in ("ht-ingestao", "ht-processamento", "ht-assistente"):
             arquivos: dict[str, bytes] = {}
             _adicionar_codigo(arquivos, nome_pacote, raiz)
             dependencias: tuple[str, ...] = ()
             excluidos_wheel = 0
             if nome_pacote == "ht-processamento":
+                diretorio_pyarrow = staging / "dependencias-pyarrow"
+                instalador_arrow(arquitetura, diretorio_pyarrow, raiz)
                 excluidos_wheel = _adicionar_pyarrow(arquivos, diretorio_pyarrow)
                 dependencias = (_requisito_pyarrow(raiz),)
+            elif nome_pacote == "ht-assistente":
+                diretorio_dependencias = staging / "dependencias-assistente"
+                instalador_ml(arquitetura, diretorio_dependencias, raiz)
+                excluidos_wheel = _adicionar_assistente(
+                    arquivos, diretorio_dependencias
+                )
+                dependencias = _requisitos_assistente(raiz)
 
             _validar_estrutura(arquivos, nome_pacote, arquitetura)
             caminho_staging = staging / f"{nome_pacote}.zip"
@@ -457,7 +662,7 @@ def empacotar_lambdas(
             if excluidos_wheel:
                 print(
                     f"{nome_pacote}: excluídos {excluidos_wheel} arquivos "
-                    "de testes/documentação/cache da wheel."
+                    "de testes/documentação/cache das wheels."
                 )
 
         resultados: list[ResultadoPacote] = []

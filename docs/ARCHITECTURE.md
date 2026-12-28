@@ -80,7 +80,7 @@ Prova de R05: reenviar um arquivo e mostrar o log "ignorado" e as contagens inal
 ### 4.5 Assistente
 - Entrada: `{"pergunta": "...", "modo": "extrativo" | "gerado"}`.
 - Invocação pelo AWS CLI (`aws lambda invoke`); a resposta é texto copiado para `saidas.md` [PROPOSTO]. Não é necessária captura de tela.
-- Lê `raw/corpus/` e `raw/metadados.csv` para `/tmp`; recarrega se os ETags mudarem.
+- Lê `raw/corpus/` e `raw/metadados.csv` para `/tmp`; reutiliza o índice TF-IDF e o recarrega se os ETags mudarem.
 - `buscar()` é copiada sem alteração. Somente `responder()` muda.
 - Abaixo do threshold: mensagem padrão, sem chamar o modelo.
 - Modelo inicial escolhido: Nova Lite (`amazon.nova-lite-v1:0`), API Converse, temperatura 0. A janela de 300 mil tokens é capacidade máxima; o prompt contém somente a pergunta e um chunk recuperado, tratado como dado e não como instrução.
@@ -97,9 +97,11 @@ Gerar os pacotes sem acessar a AWS:
 python -m infra.empacotar_lambdas --architecture x86_64
 ```
 
-O empacotador usa `x86_64` por padrão; `arm64` também pode ser informado. Ele seleciona wheels Linux para CPython 3.13 e a arquitetura escolhida. O ZIP de `ht-processamento` inclui PyArrow; o de `ht-ingestao` não inclui PyArrow. `boto3` e `botocore` são fornecidos pelo runtime Lambda.
+O empacotador usa `x86_64` por padrão; `arm64` também pode ser informado. Ele seleciona wheels Linux para CPython 3.13 e a arquitetura escolhida. O ZIP de `ht-processamento` inclui PyArrow; o de `ht-assistente` inclui NumPy, pandas, SciPy e scikit-learn; o de `ht-ingestao` não inclui essas dependências. `boto3` e `botocore` são fornecidos pelo runtime Lambda.
 
 Os artefatos são gravados em `dist/lambda/`. O corpus (`.md` e `metadados.csv`) continua no S3 sob `raw/` e não é incluído nos ZIPs. O empacotador valida conteúdo, handler, imports locais, corrupção e tamanho; acima de 50 MiB compactados, indica implantação via S3, e acima de 250 MiB descompactados falha. Essa validação local não substitui execução no runtime real do Lambda.
+
+Na validação local de 28/12/2026, o ZIP de `ht-assistente` ficou com 59,48 MiB compactados e 195,78 MiB descompactados. O provisionador atual não faz upload de código para S3; essa integração permanece pendente e não foi executada.
 
 ## 6. Preparação do provisionamento das Lambdas
 

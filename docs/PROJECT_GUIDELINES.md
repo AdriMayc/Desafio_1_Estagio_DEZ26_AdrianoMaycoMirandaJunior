@@ -100,7 +100,7 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 
 | ID | Pendência | Bloqueia |
 |---|---|---|
-| P1 | Código original de `buscar()`, threshold e dependências para integrar o handler conforme R12-R14 | Parte 4 |
+| P1 | Código original de `buscar()`, threshold e dependências para integrar o handler conforme R12-R14 | Resolvida localmente; implantação e avaliação real da Parte 4 pendentes |
 | P2 | Seções em Markdown iniciadas por `##`; status `vigente`/`revogada` em `metadados.csv` | Resolvida pelos insumos |
 | P3 | Amazon Nova Lite (`amazon.nova-lite-v1:0`) selecionado para início; confirmar autorização da turma e inferência liberada na conta em `us-east-1` | Parte 4 |
 | P4 | Confirmar que a ferramenta de IA usada é liberada para a turma | Entrega |
@@ -118,3 +118,4 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 | 0.9 | 28/12/2026 | Versão inicial, com pendências P1 a P4 | Aluno |
 | 0.10 | 28/12/2026 | Segunda Lambda (`ht-processamento`) torna a carga em `trusted` automática por evento | Aluno |
 | 0.11 | 28/12/2026 | Seleção inicial de Amazon Nova Lite; autorização da turma e acesso da conta continuam pendentes | Aluno |
+| 0.12 | 28/12/2026 | Busca e assistente integrados localmente; pacote Python 3.13 validado sem chamadas AWS | Aluno |

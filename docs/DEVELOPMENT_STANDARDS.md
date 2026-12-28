@@ -21,10 +21,12 @@
 │   ├── ingestao/handler.py
 │   ├── assistente/handler.py
 │   ├── assistente/buscar.py     # código original, sem alteração
+│   ├── assistente/indexar.py    # preparação de chunks do notebook
 │   ├── assistente/responder.py
 │   ├── processamento/
 │   │   ├── handler.py
-│   │   └── extrair.py
+│   │   ├── extrair.py
+│   │   └── metadados.py         # parser CSV compartilhado
 │   └── verificacao/
 │       ├── qualidade.py
 │       └── reconciliar.py
@@ -32,7 +34,9 @@
 └── tests/
 ```
 
-Os nomes em `src/assistente/` podem ser ajustados ao código original (pendência P1). Insumos ficam em `dados/`, ignorado pelo Git.
+`buscar()` mantém a lógica original do notebook; `indexar.py` preserva o chunking
+por seção usado por essa busca. O corpus e os CSVs fornecidos ficam na raiz do
+repositório.
 
 ## 2. Nomes
 
@@ -54,12 +58,12 @@ Os nomes em `src/assistente/` podem ser ajustados ao código original (pendênci
 - Erros: capturar exceções específicas, registrar com contexto e propagar. Nunca ignorar em silêncio.
 - Logs em JSON: `evento`, `componente`, `resultado`, detalhes.
 - `boto3` com novas tentativas no modo padrão.
-- Dependências com versão fixada; incluir só o necessário (`boto3`, `pyarrow` (na Lambda, pela layer gerenciada AWS SDK for pandas, se permitida), `pytest`, e o que `buscar()` exigir).
+- Dependências com versão fixada; incluir só o necessário (`boto3`, `pyarrow`, `pandas`, `scikit-learn`, `pytest` e dependências transitivas necessárias ao TF-IDF).
 - Scripts de `infra/` podem ser executados mais de uma vez sem duplicar recursos.
 
 ## 4. Testes
 
-`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, reconciliação independente de `raw`, formato dos 5 campos, threshold sem chamada ao modelo, exclusão do `POL-004` e chamada mockada ao Bedrock.
+`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, reconciliação independente de `raw`, dez perguntas do gabarito, formato dos 5 campos, threshold sem chamada ao modelo, exclusão do `POL-004` e chamada mockada ao Bedrock.
 
 ## 5. Git e documentação
 

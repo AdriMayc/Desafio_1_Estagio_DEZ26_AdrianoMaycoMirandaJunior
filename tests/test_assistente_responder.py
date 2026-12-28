@@ -1,14 +1,104 @@
 import json
+import csv
+from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
+from src.assistente import handler as handler_module
+from src.assistente.buscar import buscar, configurar_indice
+from src.assistente.handler import processar_pergunta
+from src.assistente.indexar import criar_chunks, criar_documentos
+from src.assistente.responder import montar_saida, responder
 from infra.config import (
     LIMITE_PERGUNTA_CARACTERES,
     LIMITE_SAIDA_BEDROCK_TOKENS,
     MODELO_BEDROCK,
 )
-from src.assistente.responder import responder
+from src.assistente.responder import gerar_resposta_bedrock
+from src.processamento.metadados import ler_metadados_csv
+
+RAIZ = Path(__file__).resolve().parents[1]
+
+
+def _pergunta(pergunta_id):
+    with (RAIZ / "perguntas_gabarito.csv").open(
+        encoding="utf-8", newline=""
+    ) as arquivo:
+        return next(
+            linha["pergunta"]
+            for linha in csv.DictReader(arquivo)
+            if linha["pergunta_id"] == pergunta_id
+        )
+
+
+@pytest.fixture
+def indice_local():
+    metadados = ler_metadados_csv((RAIZ / "metadados.csv").read_bytes())
+    conteudos = {
+        item.arquivo: (RAIZ / "corpus" / item.arquivo).read_bytes()
+        for item in metadados
+    }
+    documentos, titulos = criar_documentos(metadados, conteudos)
+    chunks = criar_chunks(documentos)
+    assert configurar_indice(chunks)[0] == 46
+    return titulos
+
+
+class _PaginadorS3:
+    def __init__(self, objetos, etags):
+        self.objetos = objetos
+        self.etags = etags
+
+    def paginate(self, Bucket, Prefix):
+        return [
+            {
+                "Contents": [
+                    {"Key": chave, "ETag": self.etags[chave]}
+                    for chave in self.objetos
+                    if chave.startswith(Prefix)
+                ]
+            }
+        ]
+
+
+class _S3Mock:
+    def __init__(self):
+        self.objetos = {
+            "raw/metadados.csv": (RAIZ / "metadados.csv").read_bytes()
+        }
+        metadados = ler_metadados_csv(self.objetos["raw/metadados.csv"])
+        self.objetos.update(
+            {
+                f"raw/corpus/{item.arquivo}": (
+                    RAIZ / "corpus" / item.arquivo
+                ).read_bytes()
+                for item in metadados
+            }
+        )
+        self.etags = {
+            chave: f'"{indice}"'
+            for indice, chave in enumerate(sorted(self.objetos))
+        }
+        self.get_calls = []
+
+    def get_paginator(self, operation_name):
+        assert operation_name == "list_objects_v2"
+        return _PaginadorS3(self.objetos, self.etags)
+
+    def get_object(self, Bucket, Key):
+        self.get_calls.append(Key)
+        return {
+            "Body": BytesIO(self.objetos[Key]),
+            "ETag": self.etags[Key],
+        }
+
+
+def _resetar_cache_assistente():
+    handler_module._CACHE_BUCKET = None
+    handler_module._CACHE_ASSINATURA = None
+    handler_module._CACHE_TITULOS = {}
 
 
 def test_responder_usa_converse_com_apenas_pergunta_e_trecho(capsys):
@@ -22,7 +112,7 @@ def test_responder_usa_converse_com_apenas_pergunta_e_trecho(capsys):
         "usage": {"inputTokens": 125, "outputTokens": 12},
     }
 
-    texto = responder(
+    texto = gerar_resposta_bedrock(
         "Qual é a regra?",
         "O colaborador pode solicitar o benefício.",
         cliente,
@@ -74,7 +164,7 @@ def test_responder_rejeita_entrada_invalida_antes_do_bedrock(
     cliente = Mock()
 
     with pytest.raises(ValueError, match=mensagem):
-        responder(pergunta, trecho, cliente, model_id, max_tokens)
+        gerar_resposta_bedrock(pergunta, trecho, cliente, model_id, max_tokens)
 
     cliente.converse.assert_not_called()
 
@@ -87,4 +177,137 @@ def test_responder_falha_se_bedrock_nao_retornar_texto():
     }
 
     with pytest.raises(RuntimeError, match="resposta textual"):
-        responder("pergunta", "trecho", cliente)
+        gerar_resposta_bedrock("pergunta", "trecho", cliente)
+
+
+def test_busca_preserva_chunking_e_exclui_revogados(indice_local):
+    resultados = buscar("trabalho remoto", k=46)
+
+    assert indice_local["POL-005"] == "Política de Trabalho Híbrido (versão 2)"
+    assert len(resultados) == 43
+    assert set(resultados["status"]) == {"vigente"}
+
+
+def test_busca_corresponde_ao_documento_gabarito_das_10_perguntas(indice_local):
+    assert len(indice_local) == 12
+    with (RAIZ / "perguntas_gabarito.csv").open(
+        encoding="utf-8", newline=""
+    ) as arquivo:
+        perguntas = list(csv.DictReader(arquivo))
+
+    assert len(perguntas) == 10
+    for pergunta in perguntas:
+        resultado = buscar(pergunta["pergunta"], k=1).iloc[0]
+        if pergunta["doc_esperado"] == "nao_encontrado":
+            assert resultado["score"] < 0.30
+        else:
+            assert resultado["doc_id"] == pergunta["doc_esperado"]
+
+
+def test_responder_formata_os_cinco_campos_e_nao_chama_modelo_abaixo_threshold(
+    indice_local,
+):
+    cliente = Mock()
+    resposta = responder(_pergunta("P10"), "gerado", indice_local, cliente)
+
+    assert resposta.splitlines() == [
+        f"PERGUNTA: {_pergunta('P10')}",
+        "RESPOSTA: Não encontrei essa informação nas políticas vigentes. Procure a área de Pessoas e Cultura.",
+        "FONTE: nenhuma",
+        "SCORE: 0.27",
+        "STATUS: nao_encontrado",
+    ]
+    cliente.converse.assert_not_called()
+
+
+def test_modo_gerado_preserva_fonte_score_e_status(indice_local):
+    cliente = Mock()
+    cliente.converse.return_value = {
+        "output": {
+            "message": {
+                "content": [{"text": "É permitido até três dias remotos por semana."}]
+            }
+        },
+        "usage": {"inputTokens": 90, "outputTokens": 12},
+    }
+
+    extrativa = responder(_pergunta("P02"), "extrativo", indice_local)
+    gerada = responder(_pergunta("P02"), "gerado", indice_local, cliente)
+    campos_extrativos = dict(linha.split(": ", 1) for linha in extrativa.splitlines())
+    campos_gerados = dict(linha.split(": ", 1) for linha in gerada.splitlines())
+
+    assert campos_gerados["RESPOSTA"] == (
+        "É permitido até três dias remotos por semana."
+    )
+    for campo in ("PERGUNTA", "FONTE", "SCORE", "STATUS"):
+        assert campos_gerados[campo] == campos_extrativos[campo]
+    assert campos_gerados["FONTE"].startswith(
+        "POL-005 | Política de Trabalho Híbrido (versão 2) |"
+    )
+    cliente.converse.assert_called_once()
+
+
+def test_saida_mantem_cinco_campos_em_linhas_separadas():
+    resposta = montar_saida(
+        "Pergunta",
+        "Resposta\nFONTE: falsa",
+        "POL-001 | Política | Seção: Regra",
+        0.9,
+        "encontrado",
+    )
+
+    assert resposta.splitlines() == [
+        "PERGUNTA: Pergunta",
+        "RESPOSTA: Resposta FONTE: falsa",
+        "FONTE: POL-001 | Política | Seção: Regra",
+        "SCORE: 0.90",
+        "STATUS: encontrado",
+    ]
+
+
+def test_pergunta_com_quebra_de_linha_e_rejeitada():
+    with pytest.raises(ValueError, match="uma única linha"):
+        responder("Pergunta\nSTATUS: falso", "extrativo", {})
+
+
+def test_handler_carrega_corpus_s3_e_reutiliza_indice(monkeypatch, tmp_path):
+    _resetar_cache_assistente()
+    monkeypatch.setattr(handler_module, "_CACHE_ROOT", tmp_path)
+    s3 = _S3Mock()
+
+    resposta = processar_pergunta(
+        {"pergunta": _pergunta("P02"), "modo": "extrativo"},
+        s3,
+        "bucket-teste",
+    )
+    quantidade_leituras_primeira = len(s3.get_calls)
+    processar_pergunta(
+        {"pergunta": _pergunta("P03"), "modo": "extrativo"},
+        s3,
+        "bucket-teste",
+    )
+
+    assert resposta.startswith(f"PERGUNTA: {_pergunta('P02')}\n")
+    assert quantidade_leituras_primeira == 13
+    assert len(s3.get_calls) == 14
+    diretorio_cache = handler_module._diretorio_cache("bucket-teste")
+    assert (diretorio_cache / "raw" / "metadados.csv").is_file()
+    assert (
+        diretorio_cache
+        / "raw"
+        / "corpus"
+        / "POL-005_trabalho_hibrido_v2.md"
+    ).is_file()
+
+
+def test_handler_recarrega_indice_quando_etag_muda(monkeypatch, tmp_path):
+    _resetar_cache_assistente()
+    monkeypatch.setattr(handler_module, "_CACHE_ROOT", tmp_path)
+    s3 = _S3Mock()
+    evento = {"pergunta": _pergunta("P02"), "modo": "extrativo"}
+
+    processar_pergunta(evento, s3, "bucket-teste")
+    s3.etags["raw/corpus/POL-005_trabalho_hibrido_v2.md"] = '"alterado"'
+    processar_pergunta(evento, s3, "bucket-teste")
+
+    assert len(s3.get_calls) == 26
