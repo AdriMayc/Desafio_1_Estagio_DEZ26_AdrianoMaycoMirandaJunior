@@ -30,7 +30,7 @@ def validar_contexto(identidade: Mapping[str, str], regiao: str | None) -> str:
     return nome_bucket(conta_id)
 
 
-def _validar_bucket_existente(s3: BaseClient, bucket: str) -> None:
+def validar_bucket_existente(s3: BaseClient, bucket: str) -> None:
     resposta_regiao = s3.get_bucket_location(Bucket=bucket)
     regiao_bucket = resposta_regiao.get("LocationConstraint") or "us-east-1"
     if regiao_bucket != REGIAO:
@@ -65,7 +65,7 @@ def criar_bucket(s3: BaseClient, conta_id: str) -> str:
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") != "BucketAlreadyOwnedByYou":
             raise
-        _validar_bucket_existente(s3, bucket)
+        validar_bucket_existente(s3, bucket)
     else:
         s3.put_bucket_tagging(
             Bucket=bucket,

@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
-PYTHON_VERSION = "3.13"
+from infra.config import ARQUITETURA_LAMBDA, VERSAO_PYTHON_LAMBDA
+
+PYTHON_VERSION = VERSAO_PYTHON_LAMBDA
 PLATAFORMAS_LINUX = {
     "x86_64": "manylinux_2_28_x86_64",
     "arm64": "manylinux_2_28_aarch64",
@@ -405,7 +407,7 @@ InstaladorPyArrow = Callable[[str, Path, Path], None]
 
 
 def empacotar_lambdas(
-    arquitetura: str = "x86_64",
+    arquitetura: str = ARQUITETURA_LAMBDA,
     *,
     raiz_projeto: Path | None = None,
     diretorio_saida: Path | None = None,
@@ -497,7 +499,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--architecture",
         choices=sorted(PLATAFORMAS_LINUX),
-        default="x86_64",
+        default=ARQUITETURA_LAMBDA,
         help="Arquitetura Lambda alvo (padrão: x86_64).",
     )
     args = parser.parse_args(argv)

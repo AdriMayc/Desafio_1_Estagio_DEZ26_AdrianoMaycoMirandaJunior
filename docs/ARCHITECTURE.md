@@ -100,3 +100,15 @@ python -m infra.empacotar_lambdas --architecture x86_64
 O empacotador usa `x86_64` por padrão; `arm64` também pode ser informado. Ele seleciona wheels Linux para CPython 3.13 e a arquitetura escolhida. O ZIP de `ht-processamento` inclui PyArrow; o de `ht-ingestao` não inclui PyArrow. `boto3` e `botocore` são fornecidos pelo runtime Lambda.
 
 Os artefatos são gravados em `dist/lambda/`. O corpus (`.md` e `metadados.csv`) continua no S3 sob `raw/` e não é incluído nos ZIPs. O empacotador valida conteúdo, handler, imports locais, corrupção e tamanho; acima de 50 MiB compactados, indica implantação via S3, e acima de 250 MiB descompactados falha. Essa validação local não substitui execução no runtime real do Lambda.
+
+## 6. Preparação do provisionamento das Lambdas
+
+Validar localmente os ZIPs e a configuração proposta sem consultar a AWS:
+
+```powershell
+python -m infra.implantar_lambdas
+```
+
+O comando acima não faz chamadas AWS. A aplicação futura exige `--aplicar` e `--retencao-logs-dias <valor-aprovado>`; o segundo parâmetro não tem padrão enquanto a retenção proposta não for aprovada. O provisionador reutiliza os papéis IAM existentes, cria os grupos de logs antes das funções e configura o gatilho S3 `ObjectCreated:*` somente para `raw/`, preservando notificações não conflitantes já existentes.
+
+Não executar a aplicação AWS sem revisão prévia de custo e autorização explícita. Os testes usam mocks/stubs e não comprovam IAM efetivo, notificação S3 ou execução do runtime Lambda.

@@ -8,7 +8,7 @@
 - Alerta no AWS Budgets em 50%, 80% e 100% de US$ 5, se permitido [APROVADO]. O alerta avisa com atraso e não bloqueia gastos.
 - Workgroup Athena `ht-wg` com limite de 10 MB por consulta [PROPOSTO].
 - Ciclo de vida: expirar `refined/athena-results/` em 14 dias [APROVADO].
-- Retenção de logs: 14 dias [PROPOSTO].
+- Retenção de logs: 14 dias [PROPOSTO]; a aplicação de `infra/implantar_lambdas.py` exige que o aluno informe explicitamente os dias e não assume 14 dias por padrão.
 - Lambdas: ingestão 128 MB e 30 s; processamento 512 MB e 60 s; assistente 512 MB e 60 s [PROPOSTO, ajustar por medição].
 - Conferir o gasto no console a cada sessão de trabalho [PDF].
 - Riscos de custo: Bedrock em laço, recursão de Lambda, recursos esquecidos.
