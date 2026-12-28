@@ -7,4 +7,6 @@ dados/
 *.env
 .env/
 .aws-sam/
+dist/lambda/
+.lambda-build/
 
