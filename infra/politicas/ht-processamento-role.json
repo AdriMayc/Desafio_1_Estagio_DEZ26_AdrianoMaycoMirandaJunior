@@ -1,0 +1,50 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteProcessingLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:${AWS_REGION}:${AWS_ACCOUNT_ID}:log-group:/aws/lambda/ht-processamento:*"
+    },
+    {
+      "Sid": "ReadSourceAndControlObjects",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/raw/*",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/_controle/*"
+      ]
+    },
+    {
+      "Sid": "ListRequiredDataPrefixes",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "raw/*",
+            "trusted/_controle/*",
+            "trusted/chunks/*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "WriteTrustedObjects",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}/trusted/*"
+    },
+    {
+      "Sid": "DeleteOldChunkPartitions",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/*"
+    }
+  ]
+}
