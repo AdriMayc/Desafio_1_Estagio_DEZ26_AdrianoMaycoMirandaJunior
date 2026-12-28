@@ -17,6 +17,7 @@
 │   ├── remover.py
 │   └── politicas/        # JSON das políticas IAM
 ├── src/
+│   ├── observabilidade.py  # formato único de logs JSON
 │   ├── ingestao/handler.py
 │   ├── assistente/handler.py
 │   ├── assistente/buscar.py     # código original, sem alteração
@@ -48,7 +49,7 @@ Os nomes em `src/assistente/` podem ser ajustados ao código original (pendênci
 
 - Python 3.13 nas Lambdas.
 - Funções pequenas, com uma responsabilidade; regras de negócio separadas das chamadas AWS.
-- Configuração em `infra/config.py` e variáveis de ambiente (`BUCKET`, `MODEL_ID`, `THRESHOLD`, `LOG_LEVEL`). O valor do threshold é o do código original.
+- Configuração em `infra/config.py` e variáveis de ambiente (`BUCKET`, `MODEL_ID`, `THRESHOLD`, `LOG_LEVEL`). O valor do threshold é o do código original. Modelo inicial escolhido: `amazon.nova-lite-v1:0`; autorização pela turma ainda pendente.
 - Validar entradas: pergunta vazia ou longa demais, colunas do CSV, documento sem metadados (erro explícito).
 - Erros: capturar exceções específicas, registrar com contexto e propagar. Nunca ignorar em silêncio.
 - Logs em JSON: `evento`, `componente`, `resultado`, detalhes.
@@ -58,7 +59,7 @@ Os nomes em `src/assistente/` podem ser ajustados ao código original (pendênci
 
 ## 4. Testes
 
-`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, formato dos 5 campos, threshold sem chamada ao modelo, exclusão do `POL-004`.
+`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, reconciliação independente de `raw`, formato dos 5 campos, threshold sem chamada ao modelo, exclusão do `POL-004` e chamada mockada ao Bedrock.
 
 ## 5. Git e documentação
 

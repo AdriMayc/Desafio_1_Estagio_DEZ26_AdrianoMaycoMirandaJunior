@@ -231,7 +231,7 @@ def test_parquets_usam_schemas_e_particao_status_esperados():
     assert "status" not in chunks.schema.names
 
 
-def test_evento_metadados_grava_documentos_chunks_e_controles():
+def test_evento_metadados_grava_documentos_chunks_e_controle_por_documento():
     s3 = _s3_com_insumos()
 
     resultado = processar_evento_s3(
@@ -257,12 +257,7 @@ def test_evento_metadados_grava_documentos_chunks_e_controles():
         "status": "vigente",
         "pipeline_version": PIPELINE_VERSION,
     }
-    assert json.loads(
-        s3.objetos["trusted/_controle/metadados.json"].decode("utf-8")
-    ) == {
-        "etag": s3._etag(_csv_bytes()),
-        "pipeline_version": PIPELINE_VERSION,
-    }
+    assert "trusted/_controle/metadados.json" not in s3.objetos
     tabela_chunks = pq.read_table(pa.BufferReader(s3.objetos[chave_chunks]))
     assert tabela_chunks.num_rows == 2
     assert tabela_chunks.column("doc_id").to_pylist() == ["POL-001", "POL-001"]

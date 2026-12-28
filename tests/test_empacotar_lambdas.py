@@ -135,6 +135,7 @@ def test_empacota_duas_lambdas_sem_corpus_e_com_dependencias_minimas(
     with zipfile.ZipFile(ingestao.caminho) as pacote_ingestao:
         nomes_ingestao = pacote_ingestao.namelist()
         assert "src/ingestao/handler.py" in nomes_ingestao
+        assert "src/observabilidade.py" in nomes_ingestao
         assert "infra/config.py" in nomes_ingestao
         assert not any(nome.startswith("pyarrow/") for nome in nomes_ingestao)
 
@@ -142,6 +143,7 @@ def test_empacota_duas_lambdas_sem_corpus_e_com_dependencias_minimas(
         nomes_processamento = pacote_processamento.namelist()
         assert "src/processamento/handler.py" in nomes_processamento
         assert "src/processamento/extrair.py" in nomes_processamento
+        assert "src/observabilidade.py" in nomes_processamento
         assert "infra/config.py" in nomes_processamento
         assert "pyarrow/__init__.py" in nomes_processamento
 

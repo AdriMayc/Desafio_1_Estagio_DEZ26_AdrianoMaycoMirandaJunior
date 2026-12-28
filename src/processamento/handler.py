@@ -3,6 +3,7 @@
 import json
 import os
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
 import pyarrow as pa
@@ -18,6 +19,9 @@ from src.processamento.extrair import (
     gerar_parquet_documentos,
     ler_metadados_csv,
 )
+from src.observabilidade import registrar_evento
+
+_registrar = partial(registrar_evento, NOME_PROCESSAMENTO)
 
 METADADOS_KEY = "raw/metadados.csv"
 CORPUS_PREFIX = "raw/corpus/"
@@ -26,20 +30,6 @@ CHUNKS_PREFIX = "trusted/chunks/status="
 CONTROLE_PREFIX = "trusted/_controle/"
 _TIPO_PARQUET = "application/vnd.apache.parquet"
 _TIPO_JSON = "application/json"
-
-
-def _registrar(resultado: str, evento: str, detalhes: dict[str, Any]) -> None:
-    print(
-        json.dumps(
-            {
-                "evento": evento,
-                "componente": NOME_PROCESSAMENTO,
-                "resultado": resultado,
-                "detalhes": detalhes,
-            },
-            ensure_ascii=False,
-        )
-    )
 
 
 def _ler_objeto(
@@ -221,12 +211,6 @@ def _processar_arquivo_metadados(
         )
         contagem["aguardando"] += 1
 
-    _gravar_controle(
-        s3,
-        bucket,
-        f"{CONTROLE_PREFIX}metadados.json",
-        {"etag": etag, "pipeline_version": PIPELINE_VERSION},
-    )
     _registrar(
         "concluido",
         "pipeline:metadados",

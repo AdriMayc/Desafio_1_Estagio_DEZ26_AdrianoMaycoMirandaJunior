@@ -11,9 +11,11 @@ arquivos versionados.
 - `ht-assistente-role.json`: logs e leitura somente de `raw/corpus/` e
   `raw/metadados.csv`.
 
-`bedrock:InvokeModel` não está incluído até a confirmação do modelo liberado e
-seu ARN. Nenhum papel recebe ações administrativas, `Action: "*"` ou
-`Resource: "*"`.
+`bedrock:InvokeModel` não está incluído: Nova Lite (`amazon.nova-lite-v1:0`) foi
+escolhido para início, mas sua autorização pela turma e disponibilidade na
+conta ainda precisam ser confirmadas. Quando liberado, a permissão deve apontar
+somente ao ARN desse modelo. Nenhum papel recebe ações administrativas,
+`Action: "*"` ou `Resource: "*"`.
 
 `python -m infra.implantar_iam` faz somente a validação de identidade por padrão.
 Use `--criar-papeis` para criar ou atualizar apenas `ht-ingestao-role` e

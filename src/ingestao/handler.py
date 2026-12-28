@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from urllib.parse import unquote_plus
 
@@ -11,6 +12,9 @@ from botocore.client import BaseClient
 from botocore.exceptions import BotoCoreError, ClientError
 
 from infra.config import NOME_INGESTAO, NOME_PROCESSAMENTO
+from src.observabilidade import registrar_evento
+
+_registrar = partial(registrar_evento, NOME_INGESTAO)
 
 
 @dataclass(frozen=True)
@@ -76,20 +80,6 @@ def _ler_registro_s3(
         data_hora=data_hora,
         etag=etag,
         nome_evento=nome_evento,
-    )
-
-
-def _registrar(resultado: str, evento: str, detalhes: dict[str, Any]) -> None:
-    print(
-        json.dumps(
-            {
-                "evento": evento,
-                "componente": NOME_INGESTAO,
-                "resultado": resultado,
-                "detalhes": detalhes,
-            },
-            ensure_ascii=False,
-        )
     )
 
 

@@ -30,12 +30,14 @@ _ARQUIVOS_CODIGO = {
     "ht-ingestao": (
         "infra/config.py",
         "src/__init__.py",
+        "src/observabilidade.py",
         "src/ingestao/__init__.py",
         "src/ingestao/handler.py",
     ),
     "ht-processamento": (
         "infra/config.py",
         "src/__init__.py",
+        "src/observabilidade.py",
         "src/processamento/__init__.py",
         "src/processamento/extrair.py",
         "src/processamento/handler.py",

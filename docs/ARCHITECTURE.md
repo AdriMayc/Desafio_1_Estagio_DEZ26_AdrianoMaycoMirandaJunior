@@ -35,7 +35,6 @@ raw/corpus/<arquivo>.md
 trusted/documentos/documentos.parquet
 trusted/chunks/status=<valor>/<doc_id>.parquet
 trusted/_controle/<doc_id>.json
-trusted/_controle/metadados.json
 refined/athena-results/
 ```
 
@@ -58,7 +57,7 @@ refined/athena-results/
 2. `metadados.csv` recebido: regravar `documentos` e avaliar todos os documentos já presentes em `raw/corpus/`.
 3. Assinatura de cada documento: ETag + `status` + `PIPELINE_VERSION` de `infra/config.py`; incrementar a versão quando mudar a transformação. Igual à gravada em `_controle`: registrar "ignorado", sem ler o documento.
 4. Novo ou alterado: gravar em chave determinística (sobrescreve) e apagar arquivos do mesmo `doc_id` em outras partições.
-5. Gravar o controle por último, após sucesso. Há um arquivo de controle por documento, para evitar disputa entre execuções simultâneas.
+5. Gravar o controle por último, após sucesso. Há um arquivo de controle por documento, para evitar disputa entre execuções simultâneas; não há controle global do CSV, pois a ingestão precisa avaliar os documentos presentes no bucket.
 6. Não gravar em `raw/`. Falhas são registradas e propagadas para as novas tentativas da invocação assíncrona.
 
 Depois da carga, as tabelas e partições são registradas por DDL (`CREATE EXTERNAL TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD IF NOT EXISTS PARTITION`), executado a partir de `sql/`.
@@ -84,7 +83,8 @@ Prova de R05: reenviar um arquivo e mostrar o log "ignorado" e as contagens inal
 - Lê `raw/corpus/` e `raw/metadados.csv` para `/tmp`; recarrega se os ETags mudarem.
 - `buscar()` é copiada sem alteração. Somente `responder()` muda.
 - Abaixo do threshold: mensagem padrão, sem chamar o modelo.
-- Geração: API Converse, temperatura 0, limite de tokens curto, somente o chunk recuperado como contexto, tratado como dado e não como instrução.
+- Modelo inicial escolhido: Nova Lite (`amazon.nova-lite-v1:0`), API Converse, temperatura 0. A janela de 300 mil tokens é capacidade máxima; o prompt contém somente a pergunta e um chunk recuperado, tratado como dado e não como instrução.
+- Limites locais propostos: pergunta de até 1.000 caracteres e saída de até 256 tokens. Validar o custo e a autorização da turma antes de habilitar a política IAM do Bedrock.
 - Registrar no log tokens de entrada e saída e latência.
 - Se o modelo declarar contexto insuficiente acima do threshold: não criar regra nova sem aprovação.
 - Guardrail (R19): só depois de R01 a R18 e com orçamento disponível.
@@ -112,3 +112,15 @@ python -m infra.implantar_lambdas
 O comando acima não faz chamadas AWS. A aplicação futura exige `--aplicar` e `--retencao-logs-dias <valor-aprovado>`; o segundo parâmetro não tem padrão enquanto a retenção proposta não for aprovada. O provisionador reutiliza os papéis IAM existentes, cria os grupos de logs antes das funções e configura o gatilho S3 `ObjectCreated:*` somente para `raw/`, preservando notificações não conflitantes já existentes.
 
 Não executar a aplicação AWS sem revisão prévia de custo e autorização explícita. Os testes usam mocks/stubs e não comprovam IAM efetivo, notificação S3 ou execução do runtime Lambda.
+
+## 7. Validação local de qualidade
+
+`src/verificacao/qualidade.py` valida contagem, nulos, duplicidade e schema a
+partir dos Parquets, sem cliente AWS. `src/verificacao/reconciliar.py` compara
+metadados e arquivos Markdown de origem com os Parquets; a contagem de seções
+usa apenas os cabeçalhos `##` e não chama o parser de produção. Ambos emitem
+resultados JSON para copiar como evidência após a execução real.
+
+Os testes locais exercitam esses módulos com os 12 documentos e 46 seções do
+corpus. Eles não substituem a execução de Athena, a medição de bytes varridos
+nem a reconciliação dos objetos efetivamente gravados no S3.
