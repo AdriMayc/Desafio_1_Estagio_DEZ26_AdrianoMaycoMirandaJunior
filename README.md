@@ -51,6 +51,27 @@ A implementação deve seguir, nesta ordem:
 - `POL-004` está revogada e não deve participar do ranqueamento.
 - `P10` não possui resposta no corpus e deve retornar `nao_encontrado`.
 
+## Estimativa preliminar do bucket S3
+
+O bucket vazio não tem cobrança fixa; o S3 cobra pelo uso e não exige cobrança
+mínima. Os 12 documentos e `metadados.csv` que serão enviados para `raw/` somam
+10.761 bytes em 13 objetos. Como referência para S3 Standard em `us-east-1`,
+usando US$ 0,023 por GiB-mês e US$ 0,005 por 1.000 gravações:
+
+- Armazenamento desses insumos: aproximadamente US$ 0,00000023 por mês.
+- Uma carga inicial de 13 objetos: aproximadamente US$ 0,000065 em gravações.
+
+O bucket único foi criado e verificado em `us-east-1`. Está vazio; os prefixos
+S3 são lógicos e aparecerão conforme os objetos forem enviados. Nenhum arquivo
+do corpus foi enviado nesta etapa.
+
+Esta conta não inclui os Parquets em `trusted/`, leituras/listagens, resultados
+Athena, transferência de dados ou outros serviços; será recalculada antes da
+implantação usando a [página de preços do S3](https://aws.amazon.com/s3/pricing/)
+e a [AWS Pricing Calculator](https://calculator.aws/). Os resultados Athena serão
+elegíveis para expiração a partir de 7 dias; os insumos e Parquets não recebem
+essa regra.
+
 ## Pendente
 
 - Integrar o código original de `buscar()` e confirmar seu threshold.

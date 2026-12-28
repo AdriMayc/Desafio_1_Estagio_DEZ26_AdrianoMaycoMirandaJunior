@@ -1,9 +1,20 @@
+import re
+
 REGIAO = "us-east-1"
-BUCKET_NOME = "ht-datalake"
+PERFIL_AWS = "ht-desafio"
+BUCKET_PREFIXO = "ht-datalake"
+ATHENA_RESULTS_PREFIX = "refined/athena-results/"
+ATHENA_RESULTS_RETENTION_DAYS = 7
 BANCO_GLUE = "ht_datalake"
 WORKGROUP_ATHENA = "ht-wg"
 
 NOME_INGESTAO = "ht-ingestao"
 NOME_PROCESSAMENTO = "ht-processamento"
 NOME_ASSISTENTE = "ht-assistente"
+
+
+def nome_bucket(conta_id: str) -> str:
+    if re.fullmatch(r"[0-9]{12}", conta_id) is None:
+        raise ValueError("O ID da conta AWS deve conter exatamente 12 dígitos.")
+    return f"{BUCKET_PREFIXO}-{conta_id}"
 
