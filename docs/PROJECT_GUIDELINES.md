@@ -101,7 +101,7 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 | ID | Pendência | Bloqueia |
 |---|---|---|
 | P1 | Código de `buscar()`/`responder()` e suas dependências | Parte 4 |
-| P2 | Formato das seções dos documentos e valores de `status` | Pipeline |
+| P2 | Seções em Markdown iniciadas por `##`; status `vigente`/`revogada` em `metadados.csv` | Resolvida pelos insumos |
 | P3 | Modelo Bedrock liberado em `us-east-1` | Parte 4 |
 | P4 | Confirmar que a ferramenta de IA usada é liberada para a turma | Entrega |
 

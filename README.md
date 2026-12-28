@@ -24,6 +24,7 @@ A implementação deve seguir, nesta ordem:
 ├── infra/
 │   ├── config.py           Configuração central
 │   ├── implantar.py        Provisionamento dos recursos
+│   ├── implantar_iam.py    Papéis IAM das Lambdas
 │   ├── remover.py          Remoção segura dos recursos
 │   └── politicas/          Políticas IAM em JSON
 ├── src/

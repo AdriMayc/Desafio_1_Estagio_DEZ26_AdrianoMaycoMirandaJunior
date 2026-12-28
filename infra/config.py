@@ -5,6 +5,7 @@ PERFIL_AWS = "ht-desafio"
 BUCKET_PREFIXO = "ht-datalake"
 ATHENA_RESULTS_PREFIX = "refined/athena-results/"
 ATHENA_RESULTS_RETENTION_DAYS = 14
+PIPELINE_VERSION = "1"
 BANCO_GLUE = "ht_datalake"
 WORKGROUP_ATHENA = "ht-wg"
 

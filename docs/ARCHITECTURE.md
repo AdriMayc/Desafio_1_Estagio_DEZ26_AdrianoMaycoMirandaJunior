@@ -56,7 +56,7 @@ refined/athena-results/
 ### 4.2 Processamento incremental e idempotente
 1. Documento recebido: se o `metadados.csv` ainda não existe ou não o lista, registrar "aguardando metadados" e encerrar.
 2. `metadados.csv` recebido: regravar `documentos` e avaliar todos os documentos já presentes em `raw/corpus/`.
-3. Assinatura de cada documento: ETag + `status` + `PIPELINE_VERSION`. Igual à gravada em `_controle`: registrar "ignorado", sem ler o documento.
+3. Assinatura de cada documento: ETag + `status` + `PIPELINE_VERSION` de `infra/config.py`; incrementar a versão quando mudar a transformação. Igual à gravada em `_controle`: registrar "ignorado", sem ler o documento.
 4. Novo ou alterado: gravar em chave determinística (sobrescreve) e apagar arquivos do mesmo `doc_id` em outras partições.
 5. Gravar o controle por último, após sucesso. Há um arquivo de controle por documento, para evitar disputa entre execuções simultâneas.
 6. Não gravar em `raw/`. Falhas são registradas e propagadas para as novas tentativas da invocação assíncrona.
