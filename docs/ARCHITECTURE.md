@@ -1,0 +1,90 @@
+# ARCHITECTURE
+
+Região: `us-east-1`. Marcadores de origem em `PROJECT_GUIDELINES.md`.
+
+## 1. Visão
+
+```
+upload -> S3 raw/ --evento--> Lambda ingestão --invocação assíncrona--> Lambda processamento
+                                   |                                          |
+                              CloudWatch Logs                    S3 trusted/ (Parquet)
+                                                                              |
+                                     Glue Catalog --> Athena --> refined/athena-results/
+
+S3 raw/ --> Lambda assistente --> buscar() --> Bedrock --> saída de 5 campos
+```
+
+## 2. Componentes
+
+| Componente | Responsabilidade | Origem |
+|---|---|---|
+| Lambda `ht-ingestao` | Registrar metadados e acionar o processamento | [PDF] e [APROVADO] |
+| Lambda `ht-processamento` | Gerar `documentos` e `chunks` de forma incremental | [APROVADO] |
+| Lambda `ht-assistente` | Receber pergunta e devolver os 5 campos | [APROVADO] |
+| Scripts `src/verificacao` | 4 verificações e reconciliação, sob demanda | [PROPOSTO] |
+| Glue Data Catalog + Athena | Catálogo por DDL, sem crawler, e consultas | [APROVADO] |
+| Scripts `infra/` em Python (boto3) | Criar e remover recursos | [APROVADO] |
+
+**Fora do escopo:** PySpark, Glue ETL, EMR (bloqueado), Bedrock Knowledge Bases, banco vetorial, DynamoDB, Step Functions, SNS, SQS, EventBridge, API Gateway, EC2, NAT Gateway. [PROPOSTO] O volume (13 arquivos) não os justifica.
+
+## 3. Dados no S3 [PROPOSTO, exceto as zonas]
+
+```
+raw/metadados.csv
+raw/corpus/<arquivo>.md
+trusted/documentos/documentos.parquet
+trusted/chunks/status=<valor>/<doc_id>.parquet
+trusted/_controle/<doc_id>.json
+trusted/_controle/metadados.json
+refined/athena-results/
+```
+
+- `raw` nunca é alterado por código do projeto.
+- `perguntas_gabarito.csv` não vai para `raw`, pois não é corpus.
+- `refined/athena-results/` guarda os resultados do Athena [APROVADO]. É uma decisão do projeto, não uma definição do PDF.
+- Tipos: `vigencia_inicio` como `date`; demais colunas como `string`.
+- Chave única de `chunks`: (`doc_id`, `secao`).
+
+## 4. Fluxos
+
+### 4.1 Ingestão
+- Evento `s3:ObjectCreated:*` filtrado pelo prefixo `raw/`, com destino único `ht-ingestao`.
+- Ela registra em JSON: nome, tamanho, data e hora, ETag, lidos do evento.
+- Depois invoca `ht-processamento` de forma assíncrona, repassando bucket e chave.
+- Não grava no S3.
+
+### 4.2 Processamento incremental e idempotente
+1. Documento recebido: se o `metadados.csv` ainda não existe ou não o lista, registrar "aguardando metadados" e encerrar.
+2. `metadados.csv` recebido: regravar `documentos` e avaliar todos os documentos já presentes em `raw/corpus/`.
+3. Assinatura de cada documento: ETag + `status` + `PIPELINE_VERSION`. Igual à gravada em `_controle`: registrar "ignorado", sem ler o documento.
+4. Novo ou alterado: gravar em chave determinística (sobrescreve) e apagar arquivos do mesmo `doc_id` em outras partições.
+5. Gravar o controle por último, após sucesso. Há um arquivo de controle por documento, para evitar disputa entre execuções simultâneas.
+6. Não gravar em `raw/`. Falhas são registradas e propagadas para as novas tentativas da invocação assíncrona.
+
+Depois da carga, as tabelas e partições são registradas por DDL (`CREATE EXTERNAL TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD IF NOT EXISTS PARTITION`), executado a partir de `sql/`.
+
+Prova de R05: reenviar um arquivo e mostrar o log "ignorado" e as contagens inalteradas.
+
+### 4.3 Consultas
+- Três consultas em `sql/`, ao menos uma com junção por `doc_id`.
+- Mesma consulta com e sem `WHERE status = ...`; registrar bytes varridos.
+- Justificativa da partição: o uso principal filtra documentos vigentes.
+- Declarar que, neste volume, a cobrança mínima por consulta torna a economia apenas demonstrativa.
+
+### 4.4 Qualidade e reconciliação
+- Verificações: contagem, nulos, duplicidade e schema.
+- A contagem de origem é calculada a partir de `raw`, de forma independente do parser do pipeline quando possível.
+- Esperado [PDF]: 12 documentos e 46 seções. Cada diferença recebe explicação escrita.
+- Falha: registrar, tratar no pipeline (nunca editando `raw`) e executar de novo.
+- Não inserir dados além dos insumos [APROVADO].
+
+### 4.5 Assistente
+- Entrada: `{"pergunta": "...", "modo": "extrativo" | "gerado"}`.
+- Invocação pelo AWS CLI (`aws lambda invoke`); a resposta é texto copiado para `saidas.md` [PROPOSTO]. Não é necessária captura de tela.
+- Lê `raw/corpus/` e `raw/metadados.csv` para `/tmp`; recarrega se os ETags mudarem.
+- `buscar()` é copiada sem alteração. Somente `responder()` muda.
+- Abaixo do threshold: mensagem padrão, sem chamar o modelo.
+- Geração: API Converse, temperatura 0, limite de tokens curto, somente o chunk recuperado como contexto, tratado como dado e não como instrução.
+- Registrar no log tokens de entrada e saída e latência.
+- Se o modelo declarar contexto insuficiente acima do threshold: não criar regra nova sem aprovação.
+- Guardrail (R19): só depois de R01 a R18 e com orçamento disponível.

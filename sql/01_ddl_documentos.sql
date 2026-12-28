@@ -1,0 +1,2 @@
+-- DDL da tabela documentos.
+
