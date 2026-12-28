@@ -69,7 +69,7 @@ Esta conta não inclui os Parquets em `trusted/`, leituras/listagens, resultados
 Athena, transferência de dados ou outros serviços; será recalculada antes da
 implantação usando a [página de preços do S3](https://aws.amazon.com/s3/pricing/)
 e a [AWS Pricing Calculator](https://calculator.aws/). Os resultados Athena serão
-elegíveis para expiração a partir de 7 dias; os insumos e Parquets não recebem
+elegíveis para expiração a partir de 14 dias; os insumos e Parquets não recebem
 essa regra.
 
 ## Pendente

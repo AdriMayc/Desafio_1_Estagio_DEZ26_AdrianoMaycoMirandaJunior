@@ -4,7 +4,7 @@ REGIAO = "us-east-1"
 PERFIL_AWS = "ht-desafio"
 BUCKET_PREFIXO = "ht-datalake"
 ATHENA_RESULTS_PREFIX = "refined/athena-results/"
-ATHENA_RESULTS_RETENTION_DAYS = 7
+ATHENA_RESULTS_RETENTION_DAYS = 14
 BANCO_GLUE = "ht_datalake"
 WORKGROUP_ATHENA = "ht-wg"
 

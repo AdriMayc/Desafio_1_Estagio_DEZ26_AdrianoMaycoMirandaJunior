@@ -142,7 +142,7 @@ def test_criar_bucket_aplica_controles_de_seguranca_e_expiracao():
         "LifecycleConfiguration"
     ]["Rules"][0]
     assert regra_expiracao["Filter"]["Prefix"] == "refined/athena-results/"
-    assert regra_expiracao["Expiration"]["Days"] == 7
+    assert regra_expiracao["Expiration"]["Days"] == 14
 
 
 def test_criar_bucket_reutiliza_bucket_proprio_apenas_com_tags_e_regiao_do_projeto():
@@ -309,10 +309,10 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
                 "LifecycleConfiguration": {
                     "Rules": [
                         {
-                            "ID": "expire-athena-results-after-7-days",
+                            "ID": "expire-athena-results-after-14-days",
                             "Filter": {"Prefix": "refined/athena-results/"},
                             "Status": "Enabled",
-                            "Expiration": {"Days": 7},
+                            "Expiration": {"Days": 14},
                         }
                     ]
                 },

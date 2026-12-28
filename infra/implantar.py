@@ -132,7 +132,7 @@ def criar_bucket(s3: BaseClient, conta_id: str) -> str:
         LifecycleConfiguration={
             "Rules": [
                 {
-                    "ID": "expire-athena-results-after-7-days",
+                    "ID": "expire-athena-results-after-14-days",
                     "Filter": {"Prefix": ATHENA_RESULTS_PREFIX},
                     "Status": "Enabled",
                     "Expiration": {"Days": ATHENA_RESULTS_RETENTION_DAYS},
