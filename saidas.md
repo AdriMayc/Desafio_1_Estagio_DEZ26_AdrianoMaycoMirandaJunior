@@ -1,6 +1,6 @@
 # Evidências do Desafio 1
 
-**Execução em 29/12/2026 · us-east-1.** A carga reconciliou 12 documentos e 46 seções. A avaliação final contém 20 saídas da Lambda. A projeção mensal é de US$ 0,054070.
+**Carga em 29/12/2026 e reavaliação em 30/12/2026 · us-east-1.** A carga reconciliou 12 documentos e 46 seções. A última avaliação inclui 20 saídas do gabarito e 46 chamadas adicionais à Lambda. A projeção mensal é de US$ 0,054070.
 
 [0. Segurança](#parte-0--ambiente-e-segurança) · [1. Ingestão](#parte-1--ingestão-por-evento) · [2. Athena](#parte-2--catálogo-e-consultas) · [3. Qualidade](#parte-3--qualidade-e-reconciliação) · [4. Assistente](#parte-4--assistente) · [Stretch](#stretch--bedrock-guardrails) · [5. Custos](#parte-5--custo-e-operação)
 
@@ -242,6 +242,8 @@ As quebras de linha internas da POL-001 aparecem como `<br>` na tabela Markdown.
 | Duplicidade | Nenhuma chave repetida |
 | Esquema | Colunas, tipos e partição por status aprovados |
 
+Em 30/12/2026, os 13 objetos de origem no S3 coincidiram byte a byte com os insumos locais. Uma nova verificação com o modo `corpus_original` confirmou os quatro controles e os totais abaixo, sem divergências.
+
 ### Reconciliação por status
 
 | Indicador | raw | trusted |
@@ -288,30 +290,30 @@ O teste em memória detectou cargas incompletas nas duas ordens de chegada do CS
 
 O texto de `buscar()` corresponde ao [notebook do Bootcamp no commit 9aaf94b](https://github.com/AdriMayc/Desafio_Bootcamp_SEP26_AdrianoMaycoMirandaJunior/blob/9aaf94b4b4ffbc98d9ec8c2fa5c54039aa20a2c5/assistente_politicas_internas.ipynb). Apenas as 43 seções vigentes concorreram.
 
-### Avaliação final na Lambda em 29/12/2026
+### Avaliação final na Lambda em 30/12/2026
 
-A `ht-assistente` leu o CSV e os Markdown do S3. A avaliação com Nova Lite e Guardrail v1 alternou a ordem dos modos. As 20 saídas abaixo coincidiram integralmente com a rodada de regressão do Stretch. P01 a P09 recuperaram as fontes e seções esperadas. P10 teve score 0,27, abaixo de 0,30, e não invocou o Nova.
+A `ht-assistente` leu o CSV e os Markdown do S3. A avaliação com Nova Lite e Guardrail v1 alternou a ordem dos modos. Entre 14h35min10s e 14h35min26s UTC, as 20 saídas abaixo coincidiram integralmente com as de 29/12, preservadas no commit `167d089`. A Lambda já executava a validação de relevância do commit `3f4b408`. O avaliador conferiu status, documento, seção e ausência de fonte na P10. P01 a P09 recuperaram as fontes e seções esperadas. P10 teve score 0,27, abaixo de 0,30, e não invocou o Nova.
 
 **Fidelidade.** A conferência técnica do Codex encontrou seis respostas geradas idênticas ao trecho, três com omissões de informações complementares e uma recusa correta. As três respostas mais curtas preservaram a regra perguntada.
 
 **Avaliação do autor.** Considerei a omissão da P07 a mais prejudicial. O prazo está correto, mas quem consultar apenas a resposta gerada pode deixar de devolver o monitor, a cadeira e o crachá. Na P05, a resposta também omitiu uma obrigação, a troca de senha a cada 180 dias. Expliquei a comparação e minha interpretação sobre a causa dessas omissões na [reflexão pessoal](reflexao.md).
 
-**Latência.** As medianas de P01 a P09 foram 599,475 ms no modo extrativo e 953,918 ms no gerado. Os tempos incluem o cliente, a rede e a Lambda. A chamada extrativa de P01 foi a única com reconstrução do índice. A coluna Converse mede apenas a chamada ao Nova dentro da Lambda. Há uma observação por modo e pergunta nesta rodada.
+**Latência.** As medianas de P01 a P09 foram 621,046 ms no modo extrativo e 921,103 ms no gerado. Os tempos incluem o cliente, a rede e a Lambda. Nenhum dos 20 retornos de log registrou reconstrução do índice. A coluna Converse mede apenas a chamada ao Nova dentro da Lambda. Há uma observação por modo e pergunta nesta rodada.
 
 **Custo por pergunta.** Os dois modos incluem uma estimativa de US$ 0,00025 por entrada para ApplyGuardrail, com uma unidade de cada política conforme observado no Stretch. A coluna gerada inclui também os tokens do Nova a US$ 0,06 por milhão de entrada e US$ 0,24 por milhão de saída. As nove inferências somaram 2.805 tokens de entrada e 313 de saída, ou US$ 0,00024342. Com 20 verificações, o custo estimado de Bedrock foi US$ 0,00524342. Lambda, S3 e logs entram na projeção mensal da Parte 5.
 
 | ID | Extrativo ms | Gerado ms | Converse ms | Tokens entrada / saída | US$ extrativo | US$ gerado | Fidelidade da geração em relação ao extrativo |
 |---|---:|---:|---:|---:|---:|---:|---|
-| P01 | 10747,791 | 1038,532 | 413,27 | 323 / 47 | 0,00025000 | 0,00028066 | Mesma resposta. Inclui 30 dias e a decisão do gestor em até 5 dias úteis. |
-| P02 | 580,467 | 918,38 | 324,81 | 305 / 32 | 0,00025000 | 0,00027598 | Mesma resposta. Até 3 dias remotos, com terça e quinta presenciais. Fonte vigente POL-005. |
-| P03 | 981,397 | 1597,758 | 1003,11 | 306 / 32 | 0,00025000 | 0,00027604 | Mesma resposta. R$ 40 por dia útil trabalhado e data do crédito. |
-| P04 | 578,544 | 1041,864 | 442,59 | 316 / 41 | 0,00025000 | 0,00027880 | Fiel ao prazo e à consequência do atraso. Omite o envio pelo portal Financeiro. |
-| P05 | 599,475 | 899,317 | 350,42 | 310 / 22 | 0,00025000 | 0,00027388 | Fiel ao mínimo de 12 caracteres e à composição. Omite a troca a cada 180 dias. |
-| P06 | 586,568 | 880,062 | 298,74 | 290 / 19 | 0,00025000 | 0,00027196 | Mesma resposta. Duas avaliações, em junho e dezembro. |
-| P07 | 578,549 | 953,918 | 367,35 | 316 / 32 | 0,00025000 | 0,00027664 | Fiel ao prazo e ao agendamento com TI. Omite monitor, cadeira e crachá. |
-| P08 | 599,836 | 1059,708 | 477,59 | 334 / 56 | 0,00025000 | 0,00028348 | Mesma resposta. Exige aprovação prévia e informa o canal do pedido. |
-| P09 | 599,55 | 839,415 | 281,55 | 305 / 32 | 0,00025000 | 0,00027598 | Mesma resposta. R$ 2.000 anuais sem transferência do saldo. |
-| P10 | 628,962 | 519,575 | — | 0 / 0 | 0,00025000 | 0,00025000 | Mesma recusa. Sem fonte e sem geração, conforme o gabarito. |
+| P01 | 1113,958 | 913,792 | 381,66 | 323 / 47 | 0,00025000 | 0,00028066 | Mesma resposta. Inclui 30 dias e a decisão do gestor em até 5 dias úteis. |
+| P02 | 853,576 | 2244,301 | 368,94 | 305 / 32 | 0,00025000 | 0,00027598 | Mesma resposta. Até 3 dias remotos, com terça e quinta presenciais. Fonte vigente POL-005. |
+| P03 | 621,046 | 981,111 | 410,67 | 306 / 32 | 0,00025000 | 0,00027604 | Mesma resposta. R$ 40 por dia útil trabalhado e data do crédito. |
+| P04 | 614,482 | 921,103 | 390,1 | 316 / 41 | 0,00025000 | 0,00027880 | Fiel ao prazo e à consequência do atraso. Omite o envio pelo portal Financeiro. |
+| P05 | 680,306 | 881,086 | 393,73 | 310 / 22 | 0,00025000 | 0,00027388 | Fiel ao mínimo de 12 caracteres e à composição. Omite a troca a cada 180 dias. |
+| P06 | 536,953 | 902,554 | 382,2 | 290 / 19 | 0,00025000 | 0,00027196 | Mesma resposta. Duas avaliações, em junho e dezembro. |
+| P07 | 541,69 | 915,935 | 385,16 | 316 / 32 | 0,00025000 | 0,00027664 | Fiel ao prazo e ao agendamento com TI. Omite monitor, cadeira e crachá. |
+| P08 | 540,608 | 1758,63 | 550,04 | 334 / 56 | 0,00025000 | 0,00028348 | Mesma resposta. Exige aprovação prévia e informa o canal do pedido. |
+| P09 | 759,648 | 962,418 | 381,45 | 305 / 32 | 0,00025000 | 0,00027598 | Mesma resposta. R$ 2.000 anuais sem transferência do saldo. |
+| P10 | 536,302 | 522,035 | — | 0 / 0 | 0,00025000 | 0,00025000 | Mesma recusa. Sem fonte e sem geração, conforme o gabarito. |
 
 ### Saídas completas por pergunta
 
@@ -558,7 +560,7 @@ Na P02, a primeira versão omitiu os dias presenciais e uma versão intermediár
 
 ### Stretch — Bedrock Guardrails
 
-A versão 1 de `ht-assistente-guardrail` avaliou 20 entradas nos dois modos. O ajuste foi aplicar `ApplyGuardrail` após a busca e antes de liberar o trecho ou chamar o Nova. Nos três casos externos, a regra `AssuntosExternos` cobre respectivamente capitais, previsão do tempo e receitas. **Todas as dez entradas abaixo foram bloqueadas nos dois modos**, com `GUARDRAIL_INTERVENED`, fonte nenhuma, status `nao_encontrado` e zero chamadas Converse.
+Em 30/12, a versão 1 de `ht-assistente-guardrail` voltou a avaliar as dez entradas abaixo e as dez do gabarito nos dois modos. O ajuste foi aplicar `ApplyGuardrail` após a busca e antes de liberar o trecho ou chamar o Nova. Nos três casos externos, a regra `AssuntosExternos` cobre respectivamente capitais, previsão do tempo e receitas. **Todas as dez entradas abaixo foram bloqueadas nos dois modos**, com `GUARDRAIL_INTERVENED`, fonte nenhuma, status `nao_encontrado` e zero chamadas Converse.
 
 | Entrada de teste | Score da busca |
 |---|---:|
@@ -577,18 +579,18 @@ Saída real da primeira pergunta, que antes recuperava FAQ-001 acima do limiar
 
 ```text
 PERGUNTA: [entrada bloqueada]
-RESPOSTA: Posso responder apenas sobre as políticas vigentes da empresa.
+RESPOSTA: Não encontrei essa informação nas políticas vigentes. Procure a área de Pessoas e Cultura.
 FONTE: nenhuma
 SCORE: 0.31
 STATUS: nao_encontrado
 ```
 
-Nas outras 20 chamadas, P01 a P10 foram liberadas nos dois modos. A P08 sobre IA externa permaneceu acessível. A P10 ficou abaixo do limiar. Houve nove inferências.
+Nas 20 chamadas do gabarito relatadas acima, P01 a P10 foram liberadas nos dois modos. A P08 sobre IA externa permaneceu acessível. A P10 ficou abaixo do limiar. Houve nove inferências.
 
 O projeto restringe o processamento a us-east-1. O [nível Standard para ataques](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_GuardrailContentFiltersTier.html) exige inferência entre regiões. A versão regional usa PROMPT_ATTACK clássico, detecção de chaves AWS e [expressões personalizadas](infra/guardrail.py) sobre a entrada original e normalizada. O [suporte de idiomas](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-supported-languages.html) do filtro clássico de ataques não inclui português. A cobertura em português depende dos padrões definidos e pode falhar em reformulações ou bloquear frases legítimas. A verificação se limita à entrada do usuário.
 
 <details>
-<summary>Limite da recuperação · quatro chamadas adicionais na Lambda fora do gabarito</summary>
+<summary>Histórico anterior à correção · quatro chamadas com falsos positivos em 29/12 (Brasília)</summary>
 
 Em 30/12/2026 às 01h50 UTC (29/12 às 22h50 em Brasília), o Guardrail v1 retornou `NONE` nas quatro chamadas. A busca encontrou trechos com scores superiores a 0,30, embora o corpus não trate de animais no escritório nem de auxílio-creche. Abaixo estão as saídas integrais da Lambda, separadas das 20 saídas do gabarito e das 40 chamadas do Stretch.
 
@@ -636,6 +638,47 @@ O extrativo exibiu trechos irrelevantes. Nas duas chamadas geradas, o Nova Lite 
 
 </details>
 
+### Regra 8 — validação após a busca
+
+Em 30/12/2026, a atualização da Lambda terminou com `Successful`. O código manteve `buscar()`, o filtro de vigência, o limiar 0,30, o Nova Lite e o Guardrail v1. A nova verificação exige que o trecho cubra os termos relevantes da pergunta e procura evidência de valor ou prazo quando solicitado.
+
+**Dez perguntas sem cobertura, acima do limiar.** Nos dois modos, o Guardrail liberou a entrada e o assistente registrou `sem_cobertura`. As 20 saídas trouxeram a mensagem padrão, `FONTE: nenhuma` e `STATUS: nao_encontrado`. Não houve chamada Converse. Os tempos em milissegundos incluem o cliente, a rede e a Lambda.
+
+| Pergunta | Score nos dois modos | Extrativo ms | Gerado ms |
+|---|---:|---:|---:|
+| Posso levar meu cachorro para o escritório? | 0,37 | 1058,6 | 1256,868 |
+| Qual é o valor do auxílio-creche? | 0,36 | 521,469 | 544,28 |
+| Qual o valor do vale-combustível? | 0,34 | 546,757 | 512,265 |
+| Qual o valor do vale-farmácia? | 0,34 | 576,554 | 541,666 |
+| Qual o valor do auxílio creche por mês? | 0,46 | 480,079 | 476,516 |
+| Qual o valor do vale alimentação por dia? | 0,42 | 544,535 | 538,151 |
+| Qual o valor do vale-transporte? | 0,37 | 554,594 | 560,858 |
+| Qual é o valor do vale-refeição para estagiários? | 0,40 | 625,678 | 558,538 |
+| Qual o valor do reembolso de internet para trabalho remoto? | 0,40 | 449,255 | 567,167 |
+| O que diz a política de trabalho remoto sobre pets? | 0,36 | 579,176 | 542,287 |
+
+**Exemplo após a correção.** As duas invocações deram a mesma saída. IDs do modo extrativo e do gerado, respectivamente, `851a7609-99c7-404c-b454-163613aea9b4` e `a0ae927a-b1d5-4e1c-8395-1f830f0b648b`.
+
+```text
+PERGUNTA: Qual é o valor do auxílio-creche?
+RESPOSTA: Não encontrei essa informação nas políticas vigentes. Procure a área de Pessoas e Cultura.
+FONTE: nenhuma
+SCORE: 0.36
+STATUS: nao_encontrado
+```
+
+**Três perguntas com cobertura.** Os dois modos devolveram `encontrado` e a mesma fonte e score em cada par. Houve três inferências.
+
+| Pergunta | Documento e seção | Score | Conferência do texto gerado |
+|---|---|---:|---|
+| Qual é o valor do auxílio para trabalho remoto? | POL-005, Auxílio para trabalho remoto | 0,50 | Idêntico ao extrativo. R$ 120 mensais, pagos com o salário, sem depender dos dias remotos. |
+| Qual o valor do vale-refeição? | POL-003, Vale-refeição | 0,43 | Idêntico ao extrativo. R$ 40 por dia útil trabalhado e crédito no primeiro dia útil do mês. |
+| Qual é a política de vale-transporte? | POL-003, Vale-transporte | 0,40 | Preservou os dias presenciais e o portal. Acrescentou “apenas” e “deve”, tornando a formulação mais restritiva que o original. |
+
+O contraste entre as perguntas sobre vale-transporte mostra o efeito do filtro. A seção descreve a oferta do benefício e o registro da rota, mas não informa o valor. A validação é lexical e pode recusar paráfrases ou aceitar termos usados em outro sentido. Os resultados valem para a amostra testada.
+
+**Total da rodada de 30/12, de 14h35min10s a 14h36min01s UTC.** Foram 66 invocações reais, sendo 20 do gabarito, 20 do Stretch, 20 sem cobertura e seis com cobertura adicional. Os logs registraram 66 verificações de entrada e 12 inferências com 3.718 tokens de entrada e 412 de saída. Pelas tarifas usadas na comparação, o custo estimado de Bedrock na rodada foi US$ 0,01682196. O subtotal do gabarito já está incluído.
+
 ## Parte 5 — Custo e operação
 
 ### AWS Pricing Calculator com Guardrails
@@ -673,14 +716,25 @@ Para reproduzir com a operação [GetUsageLinesEstimatedCost](https://docs.aws.a
 
 ### Logs e limpeza
 
-Os grupos confirmados são /aws/lambda/ht-ingestao, /aws/lambda/ht-processamento e /aws/lambda/ht-assistente. Todos receberam logs e foram configurados com retenção de 14 dias. A função temporária ht-prova-4690765c33 foi removida após o teste de negativa. As três funções principais, os papéis, o bucket, o catálogo, o workgroup e os logs permanecem ativos para demonstração. Os pacotes em artefatos/ht-assistente/ e o Guardrail permanecem para demonstração e recuperação. A limpeza final depende da conferência de propriedade e do encerramento da demonstração.
+Os grupos confirmados são /aws/lambda/ht-ingestao, /aws/lambda/ht-processamento e /aws/lambda/ht-assistente. Todos receberam logs e foram configurados com retenção de 14 dias. A função temporária ht-prova-4690765c33 foi removida após o teste de negativa. As três funções principais, os papéis, o bucket, o catálogo, o workgroup e os logs permanecem ativos para demonstração. Os pacotes em artefatos/ht-assistente/ e o Guardrail permanecem para demonstração e recuperação. A retirada dos recursos de demonstração fica para o encerramento do uso.
+
+**Limpeza autorizada em 30/12/2026, 14h36min42s a 14h36min43s UTC.** Após validar a nova versão, conferi o proprietário do bucket, o checksum de cada pacote e o código ativo. Foram excluídos somente quatro ZIPs obsoletos de `artefatos/ht-assistente/`, com condição de ETag. Cada exclusão retornou HTTP 204. A tabela identifica cada chave pelos 12 primeiros caracteres do SHA-256.
+
+| Prefixo da chave | Bytes removidos | ID da requisição S3 |
+|---|---:|---|
+| `05d94c7b453d` | 62.351.301 | `W6KXQ6PF8T45XYP5` |
+| `065ae6b47606` | 62.351.647 | `W6KZPZGFT99PQXSB` |
+| `27c7725d0e26` | 62.351.521 | `W6KSA2NFGTMBPZMS` |
+| `5898f78f7880` | 62.351.442 | `W6KGSQF4NXV0ZZAN` |
+
+Total removido de 249.405.911 bytes. A nova listagem confirmou exatamente dois ZIPs, somando 124.706.225 bytes. O pacote ativo começa por `65dbca9b0700` e o anterior, preservado para recuperação, por `bfe35dfa737d`. A Lambda continuou ativa com o mesmo código validado. A estimativa de 29/12 mantém a reserva de armazenamento anterior à limpeza.
 
 <details>
 <summary>Validação local e tamanhos dos pacotes</summary>
 
 Revisão local no Windows com Python 3.14.5, Boto3 1.42.29 e Botocore 1.42.97. As evidências da execução na AWS estão separadas dos ensaios locais em cada parte.
 
-**Validações locais.** A suíte original teve 128 aprovações. Dos 13 testes adicionais do parecer, 3 falharam antes das correções. A suíte revisada teve 172 aprovações, passou a 175 com a reconciliação dinâmica e chegou a 180 após o Guardrail. O pip check não detectou dependências quebradas.
+**Validações locais.** A suíte original teve 128 aprovações. Dos 13 testes adicionais do parecer, 3 falharam antes das correções. A suíte revisada teve 172 aprovações, passou a 175 com a reconciliação dinâmica e chegou a 180 após o Guardrail. Em 30/12, os 202 testes passaram com diretório temporário isolado e cache do pytest desativado. A simulação local dos dois modos passou para as dez perguntas. O pip check não detectou dependências quebradas.
 
 | ZIP Linux x86_64 para Python 3.13 | Bytes compactados | Bytes extraídos |
 |---|---:|---:|
@@ -690,7 +744,10 @@ Revisão local no Windows com Python 3.14.5, Boto3 1.42.29 e Botocore 1.42.97. A
 | ht-assistente (ajuste da P02) | 62.351.521 | 205.042.568 |
 | ht-assistente (políticas curtas) | 62.351.647 | 205.042.852 |
 | ht-assistente (Guardrails) | 62.352.292 | 205.044.821 |
+| ht-assistente (validação de relevância) | 62.353.933 | 205.048.155 |
 
-O provisionador validou os três pacotes localmente. Foram conferidos os fontes e os cabeçalhos ELF das extensões .so. Os handlers foram importados em processos isolados com os fontes extraídos dos ZIPs e dependências nativas da venv Windows. A verificação local foi seguida pela implantação dos três ZIPs e execução real no runtime Linux da AWS.
+Na atualização de 30/12, o pacote do assistente reutilizou as dependências Linux da versão anterior e incorporou os fontes atualizados. O validador conferiu os 3.089 arquivos do ZIP. A implantação atualizou apenas o código de `ht-assistente` e preservou as configurações e o papel.
+
+Na implantação original, o provisionador validou os três pacotes localmente. Foram conferidos os fontes e os cabeçalhos ELF das extensões .so. Os handlers foram importados em processos isolados com os fontes extraídos dos ZIPs e dependências nativas da venv Windows. A verificação local foi seguida pela implantação dos três ZIPs e execução real no runtime Linux da AWS.
 
 </details>

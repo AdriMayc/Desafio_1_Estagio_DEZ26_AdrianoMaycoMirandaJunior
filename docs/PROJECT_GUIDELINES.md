@@ -99,7 +99,7 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 
 ## 6. Auditoria de entrega contra o enunciado v4
 
-Revisão de 29/12/2026. As evidências estão em [saidas.md](../saidas.md). A conferência abaixo segue as seis dimensões da rubrica das páginas 6 e 7. A nota depende da avaliação da turma.
+Revisão atualizada em 30/12/2026. As evidências estão em [saidas.md](../saidas.md). A conferência abaixo segue as seis dimensões da rubrica das páginas 6 e 7. A nota depende da avaliação da turma.
 
 | Dimensão | Evidência conferida | Limite da evidência |
 |---|---|---|
@@ -107,15 +107,15 @@ Revisão de 29/12/2026. As evidências estão em [saidas.md](../saidas.md). A co
 | 2. Ingestão | 13 recebimentos no CloudWatch e 25 ETags estáveis após o reenvio. | A causa da ausência inicial de eventos observados permanece indeterminada. |
 | 3. Catálogo | Duas tabelas, três consultas, junção e medição com e sem filtro. | Redução de 590 bytes sem economia comprovada na fatura. |
 | 4. Qualidade | Quatro controles e reconciliação de 12 documentos e 46 seções no S3. | A perda e a recuperação do Parquet foram reproduzidas em memória. |
-| 5. Assistente | 20 saídas finais, comparação de fidelidade, custo por modo e latências. P10 ficou sem fonte e sem geração. | P04, P05 e P07 perderam detalhes. Duas perguntas adicionais na Lambda recuperaram trechos irrelevantes. O modelo sinalizou informação insuficiente, mas o status permaneceu encontrado nos dois modos. |
-| 6. Documentação, custo e IA | README com decisões, alternativas, ferramentas por etapa, estimativa de 14 itens e registro de operação. | A reflexão é individual. A limpeza dos recursos de demonstração vem após o uso. |
+| 5. Assistente | 20 saídas finais, comparação de fidelidade, custo por modo e latências. P10 ficou sem fonte e sem geração. | P04, P05 e P07 perderam detalhes. Após a correção, dez perguntas adicionais sem cobertura ficaram com nao_encontrado nos dois modos. O filtro lexical ainda pode errar em reformulações. |
+| 6. Documentação, custo e IA | README com decisões, alternativas, ferramentas por etapa, estimativa de 14 itens e registro de operação. | A reflexão é individual. Quatro ZIPs obsoletos foram removidos. O ambiente e dois pacotes foram mantidos para demonstração e recuperação. |
 | Stretch | Bedrock Guardrails bloqueou os três casos externos e sete outros casos nos dois modos. | A amostra não garante cobertura para todas as formulações. |
 
 ### Pendências para o autor
 
 - Revisar o README, a reflexão e as evidências.
-- Preparar os commits, publicar a branch e abrir o PR individual. Enviar o link no AI/R Learning.
-- Registrar a limpeza final após a demonstração.
+- Conferir a branch publicada e o PR individual. Enviar o link no AI/R Learning.
+- Após a demonstração, conferir e registrar a retirada dos recursos que deixarem de ser necessários.
 
 ## 7. Riscos
 

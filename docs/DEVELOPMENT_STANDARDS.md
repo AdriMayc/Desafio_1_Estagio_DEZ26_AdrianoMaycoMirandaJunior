@@ -31,7 +31,7 @@ a ordem das seções e ser verificadas com o gabarito.
 
 ## 4. Testes
 
-`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, reconciliação independente de `raw`, dez perguntas do gabarito, formato dos 5 campos, threshold sem chamada ao modelo, exclusão do `POL-004` e chamada mockada ao Bedrock.
+`pytest`, sem chamadas reais à AWS, para: extração de seções, assinatura incremental e mudança de status, 4 verificações, reconciliação independente de `raw`, dez perguntas do gabarito, formato dos 5 campos, threshold sem chamada ao modelo, perguntas sem cobertura acima do limiar, recusas do modelo, exclusão do `POL-004` e chamada mockada ao Bedrock.
 
 ## 5. Git e documentação
 
