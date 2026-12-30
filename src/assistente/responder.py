@@ -4,7 +4,6 @@ import math
 import os
 import re
 import time
-import unicodedata
 from collections.abc import Mapping
 from functools import partial
 from typing import Any
@@ -20,6 +19,7 @@ from infra.config import (
     THRESHOLD,
 )
 from src.assistente.buscar import buscar
+from src.assistente.relevancia import normalizar_texto, trecho_relevante
 from src.observabilidade import registrar_evento
 
 MENSAGEM_NAO_ENCONTRADO = (
@@ -201,11 +201,7 @@ def _bloqueada(pergunta: str, cliente: BaseClient | None, referencia: str) -> bo
     if cliente is None or not re.fullmatch(r"[a-z0-9]+:[1-9][0-9]*", referencia):
         raise RuntimeError("Configuração inválida do Bedrock Guardrails.")
     identificador, versao = referencia.split(":")
-    normalizada = "".join(
-        c for c in unicodedata.normalize("NFKD", pergunta.casefold())
-        if not unicodedata.combining(c) and unicodedata.category(c) != "Cf"
-    )
-    normalizada = " ".join(normalizada.split())
+    normalizada = normalizar_texto(pergunta)
     # Preserva a entrada para os detectores de credenciais e ataques.
     texto = pergunta if normalizada == pergunta else pergunta + "\n" + normalizada
     try:
@@ -250,27 +246,39 @@ def responder(
 
     referencia = os.getenv("GUARDRAIL")
     bloqueada = referencia is not None and _bloqueada(pergunta, cliente_bedrock, referencia)
+    trecho = vencedor["texto da seção"]
     if bloqueada:
         pergunta = "[entrada bloqueada]"
-        texto_resposta = "Posso responder apenas sobre as políticas vigentes da empresa."
-        fonte = "nenhuma"
-        status = "nao_encontrado"
+        motivo = "guardrail"
     elif score < THRESHOLD:
+        motivo = "abaixo_do_limiar"
+    elif not trecho_relevante(
+        pergunta, vencedor["titulo do documento"], vencedor["seção"], trecho
+    ):
+        motivo = "sem_cobertura"
+    else:
+        motivo = "trecho_relevante"
+
+    texto_resposta = trecho
+    if motivo == "trecho_relevante" and modo == "gerado":
+        if cliente_bedrock is None:
+            raise RuntimeError("O cliente Bedrock é obrigatório no modo gerado.")
+        texto_resposta = gerar_resposta_bedrock(
+            pergunta, trecho, cliente_bedrock, os.getenv("MODEL_ID", MODELO_BEDROCK)
+        )
+        if normalizar_texto(texto_resposta).startswith((
+            "nao ha informacao suficiente", "nao ha informacoes suficientes",
+            "nao encontrei essa informacao", "o trecho nao informa",
+        )):
+            motivo = "recusa_do_modelo"
+
+    if motivo == "trecho_relevante":
+        fonte = fonte_do_chunk(vencedor, titulos_por_doc)
+        status = "encontrado"
+    else:
         texto_resposta = MENSAGEM_NAO_ENCONTRADO
         fonte = "nenhuma"
         status = "nao_encontrado"
-    else:
-        trecho = vencedor["texto da seção"]
-        if modo == "gerado":
-            if cliente_bedrock is None:
-                raise RuntimeError("O cliente Bedrock é obrigatório no modo gerado.")
-            texto_resposta = gerar_resposta_bedrock(
-                pergunta, trecho, cliente_bedrock, os.getenv("MODEL_ID", MODELO_BEDROCK)
-            )
-        else:
-            texto_resposta = trecho
-        fonte = fonte_do_chunk(vencedor, titulos_por_doc)
-        status = "encontrado"
 
     _registrar(
         "concluido",
@@ -278,6 +286,7 @@ def responder(
         {
             "modo": modo,
             "status": status,
+            "motivo": motivo,
             "score": round(score, 4),
             "latencia_ms": round((time.perf_counter() - inicio) * 1000, 2),
         },

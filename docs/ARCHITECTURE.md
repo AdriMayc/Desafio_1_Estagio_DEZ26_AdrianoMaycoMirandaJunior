@@ -11,7 +11,9 @@ S3 raw/ -> ht-ingestao -> ht-processamento -> trusted/ (Parquet)
 S3 raw/ -> ht-assistente -> buscar() -> ApplyGuardrail
                                         | intervenção -> entrada ocultada
                                         | liberada, score < 0,30 -> mensagem padrão
-                                        | liberada, score >= 0,30 -> trecho ou Converse
+                                        | liberada, score >= 0,30 -> verificar cobertura
+                                             | insuficiente -> mensagem padrão
+                                             | suficiente -> trecho ou Converse
 ```
 
 ## 2. Implantação
@@ -63,6 +65,10 @@ Entrada de exemplo `{"pergunta":"Como solicitar férias?","modo":"extrativo"}`. 
 
 O índice inclui o histórico para preservar TF-IDF. Apenas vigentes participam do ranking. Após a busca local, antes de liberar o trecho ou chamar o Nova, a Lambda configurada com `GUARDRAIL=ID:VERSAO` chama ApplyGuardrail com INPUT. A entrada original e sua forma normalizada compartilham um bloco de texto. Uma intervenção oculta a entrada e preserva o score da busca. Se o serviço falhar, a execução termina em erro. Sem essa variável, a proteção fica desligada.
 
-Para entradas liberadas, a decisão usa o score completo antes do arredondamento. Abaixo de 0,30 ambos os modos retornam a mensagem padrão. No modo gerado, o modelo recebe instruções de fundamentação, pergunta e trecho vencedor. A aplicação rejeita respostas sem texto, truncadas, bloqueadas ou com métricas inválidas. O erro pode representar consumo e deve ser verificado nos logs.
+Para entradas liberadas, a decisão usa o score completo antes do arredondamento. Abaixo de 0,30 ambos os modos retornam a mensagem padrão. A partir de 0,30, [relevancia.py](../src/assistente/relevancia.py) compara os termos da pergunta com a seção, o corpo e o título do documento vencedor. Ao menos um termo relevante precisa aparecer na seção ou no corpo. A comparação normaliza acentos, algumas flexões e sinônimos. Perguntas sobre valores monetários e prazos também exigem indícios do tipo de informação solicitado no corpo. Por exemplo, o trecho sobre vale-transporte descreve quem recebe o benefício, mas não informa uma quantia.
+
+O filtro roda localmente nos dois modos. É conservador e pode recusar sinônimos desconhecidos ou aceitar termos em uma relação diferente da pretendida. A regra evita inferências nos casos recusados e preserva o score e o ranking de `buscar()`. O log `assistente:responder` identifica o motivo da decisão sem registrar a pergunta.
+
+No modo gerado, o modelo recebe instruções de fundamentação, pergunta e trecho vencedor. Se a resposta começar com uma das recusas de informação insuficiente reconhecidas, a aplicação devolve a mensagem padrão e remove a fonte. Nessa situação já houve consumo de tokens. A avaliação do gabarito reprova divergências de status ou fonte entre os modos. Respostas sem texto, truncadas, bloqueadas pelo modelo ou com métricas inválidas geram erro.
 
 O avaliador alterna a ordem dos modos por pergunta. Em AWS, mede a invocação síncrona inteira pelo cliente e lê os eventos JSON no final do log retornado por Invoke. Use o formato de logs padrão de texto. Se faltar telemetria, investigue os logs antes de repetir. Compare separadamente reconstruções do índice e inicializações a frio, conferindo Init Duration no REPORT. A simulação mede apenas o caminho local com índice pronto e modelo fictício.

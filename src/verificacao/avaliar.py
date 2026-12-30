@@ -18,7 +18,7 @@ from infra.config import NOME_ASSISTENTE, PERFIL_AWS
 from infra.implantar import validar_regiao
 from src.assistente.buscar import configurar_indice
 from src.assistente.indexar import criar_chunks, criar_documentos
-from src.assistente.responder import responder
+from src.assistente.responder import MENSAGEM_NAO_ENCONTRADO, responder
 from src.processamento.metadados import ler_metadados_csv
 
 RAIZ = Path(__file__).resolve().parents[2]
@@ -71,6 +71,24 @@ def _metricas(logs: str, inferencia: bool) -> dict:
     return eventos.get("bedrock:converse", {"tokens_entrada": 0, "tokens_saida": 0})
 
 
+def _validar_gabarito(caso: dict[str, str], campos: dict[str, str]) -> None:
+    documento = caso["doc_esperado"]
+    if documento == "nao_encontrado":
+        correto = (
+            campos["STATUS"] == "nao_encontrado"
+            and campos["FONTE"] == "nenhuma"
+            and campos["RESPOSTA"] == MENSAGEM_NAO_ENCONTRADO
+        )
+    else:
+        correto = (
+            campos["STATUS"] == "encontrado"
+            and campos["FONTE"].startswith(f"{documento} | ")
+            and campos["FONTE"].endswith(f"Seção: {caso['secao_esperada']}")
+        )
+    if not correto:
+        raise RuntimeError(f"Resposta divergente do gabarito em {caso['pergunta_id']}.")
+
+
 def avaliar(destino: Path, entrada: float, saida: float, cliente: BaseClient | None = None) -> None:
     if not all(math.isfinite(p) and p >= 0 for p in (entrada, saida)):
         raise ValueError("Tarifas devem ser finitas e não negativas.")
@@ -100,9 +118,8 @@ def avaliar(destino: Path, entrada: float, saida: float, cliente: BaseClient | N
                 if [p[0] for p in partes] != CAMPOS or any(len(p) != 2 for p in partes):
                     raise RuntimeError("Resposta fora do formato de cinco campos.")
                 campos = dict(partes)
+                _validar_gabarito(caso, campos)
                 linha[f"resposta_{modo}"] = campos.pop("RESPOSTA")
-                if campos["STATUS"] not in {"encontrado", "nao_encontrado"}:
-                    raise RuntimeError("Status inválido na resposta.")
                 if campos["PERGUNTA"] != caso["pergunta"] or (comum and comum != campos):
                     raise RuntimeError("Metadados divergentes nos dois modos.")
                 comum = campos

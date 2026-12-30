@@ -239,6 +239,20 @@ def test_converse_invalido_nao_fabrica_resposta(resposta):
         responder.gerar_resposta_bedrock("Pergunta", "Trecho", modelo)
 
 
+@pytest.mark.parametrize("indice, status, fonte", [
+    (0, "encontrado", "POL-002 | Férias | Seção: Venda de dias"),
+    (0, "encontrado", "POL-005 | Outra | Seção: Como solicitar"),
+    (0, "nao_encontrado", "nenhuma"),
+    (9, "encontrado", "POL-003 | Benefícios | Seção: Vale-refeição"),
+    (9, "nao_encontrado", "nenhuma"),
+])
+def test_avaliacao_rejeita_erro_comum_aos_dois_modos(indice, status, fonte):
+    with pytest.raises(RuntimeError, match=CASES[indice]["pergunta_id"]):
+        avaliar._validar_gabarito(
+            CASES[indice], {"STATUS": status, "FONTE": fonte, "RESPOSTA": "Resposta incorreta"}
+        )
+
+
 def test_relatorio_simulado_e_contrato_invoke(cliente, tmp_path):
     caminho = tmp_path / "comparacao.csv"
     avaliar.avaliar(caminho, 0.06, 0.24)
@@ -329,6 +343,6 @@ def test_limiar_antes_do_arredondamento(monkeypatch, score, chamadas):
         "output": {"message": {"content": [{"text": "Exemplo."}]}},
         "usage": {"inputTokens": 10, "outputTokens": 2}, "stopReason": "end_turn",
     }
-    texto = responder.responder("Pergunta", "gerado", {}, modelo)
+    texto = responder.responder("Trecho", "gerado", {}, modelo)
     assert "SCORE: 0.30" in texto
     assert modelo.converse.call_count == chamadas

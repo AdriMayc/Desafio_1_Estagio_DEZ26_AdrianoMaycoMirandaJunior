@@ -64,6 +64,7 @@ _ARQUIVOS_CODIGO = {
         "src/assistente/buscar.py",
         "src/assistente/handler.py",
         "src/assistente/indexar.py",
+        "src/assistente/relevancia.py",
         "src/assistente/responder.py",
         "src/processamento/__init__.py",
         "src/processamento/metadados.py",

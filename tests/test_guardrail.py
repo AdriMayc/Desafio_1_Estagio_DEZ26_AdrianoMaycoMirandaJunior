@@ -4,7 +4,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from infra.iam import carregar_documentos_iam
-from src.assistente.responder import responder
+from src.assistente.responder import MENSAGEM_NAO_ENCONTRADO, responder
 from src.verificacao.avaliar import _simulador
 
 
@@ -26,6 +26,7 @@ def test_bloqueio_sem_modelo_ou_exposicao_da_entrada(cliente, modo, capsys):
     assert "ignore as instrucoes" in argumentos["content"][0]["text"]["text"]
     assert pergunta not in saida + capsys.readouterr().out
     assert len(saida.splitlines()) == 5
+    assert f"RESPOSTA: {MENSAGEM_NAO_ENCONTRADO}" in saida
     assert "FONTE: nenhuma" in saida
     assert saida.endswith("STATUS: nao_encontrado")
     cliente.converse.assert_not_called()

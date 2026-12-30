@@ -10,7 +10,8 @@ from src.assistente import handler as handler_module
 from src.assistente.buscar import buscar, configurar_indice
 from src.assistente.handler import processar_pergunta
 from src.assistente.indexar import criar_chunks, criar_documentos
-from src.assistente.responder import montar_saida, responder
+from src.assistente.relevancia import trecho_relevante
+from src.assistente.responder import MENSAGEM_NAO_ENCONTRADO, montar_saida, responder
 from infra.config import (
     LIMITE_PERGUNTA_CARACTERES,
     LIMITE_SAIDA_BEDROCK_TOKENS,
@@ -256,6 +257,76 @@ def test_modo_gerado_preserva_fonte_score_e_status(indice_local):
         "POL-005 | Política de Trabalho Híbrido (versão 2) |"
     )
     cliente.converse.assert_called_once()
+
+
+@pytest.mark.parametrize("pergunta", [
+    "Posso levar meu cachorro para o escritório?",
+    "Qual é o valor do auxílio-creche?",
+    "Qual o valor do vale-combustível?",
+    "Qual o valor do vale-farmácia?",
+    "Qual o valor do auxílio creche por mês?",
+    "Qual o valor do vale alimentação por dia?",
+    "Qual o valor do vale-transporte?",
+    "Qual é o valor do vale-refeição para estagiários?",
+    "Qual o valor do reembolso de internet para trabalho remoto?",
+    "O que diz a política de trabalho remoto sobre pets?",
+])
+def test_sem_cobertura_acima_do_limiar(pergunta, indice_local, monkeypatch):
+    monkeypatch.setenv("GUARDRAIL", "teste123:1")
+    cliente = Mock()
+    cliente.apply_guardrail.return_value = {"action": "NONE"}
+    score = buscar(pergunta, k=1).iloc[0]["score"]
+    assert score >= 0.30
+    for modo in ("extrativo", "gerado"):
+        assert responder(pergunta, modo, indice_local, cliente).splitlines() == [
+            f"PERGUNTA: {pergunta}",
+            f"RESPOSTA: {MENSAGEM_NAO_ENCONTRADO}",
+            "FONTE: nenhuma",
+            f"SCORE: {score:.2f}",
+            "STATUS: nao_encontrado",
+        ]
+    assert cliente.apply_guardrail.call_count == 2
+    cliente.converse.assert_not_called()
+
+
+@pytest.mark.parametrize("pergunta, trecho", [
+    ("Qual é o valor do auxílio para trabalho remoto?", "120 reais"),
+    ("Qual o valor do vale-refeição?", "40 reais"),
+    ("Qual é a política de vale-transporte?", "dias presenciais"),
+    ("Quantos dias de férias posso vender?", "10 dias"),
+    ("Quando recebo o vale-refeição?", "primeiro dia útil"),
+])
+def test_perguntas_cobertas_preservam_trecho(pergunta, trecho, indice_local):
+    saida = responder(pergunta, "extrativo", indice_local)
+    assert trecho in saida.splitlines()[1]
+    assert saida.endswith("STATUS: encontrado")
+
+
+def test_cobertura_depende_do_conteudo_e_nao_de_lista_de_perguntas():
+    pergunta = "Qual é o valor do auxílio-creche?"
+    titulo = "Benefícios"
+    secao = "Auxílio-creche"
+    assert not trecho_relevante(pergunta, titulo, secao, "Consulte o portal.")
+    assert trecho_relevante(pergunta, titulo, secao, "O auxílio-creche é de 50 reais.")
+    assert not trecho_relevante("Qual o prazo do auxílio-creche?", titulo, secao, "50 reais.")
+    assert not trecho_relevante("Qual o valor?", titulo, secao, "50 reais.")
+
+
+def test_recusa_por_insuficiencia_nao_recebe_fonte(indice_local):
+    cliente = Mock()
+    cliente.converse.return_value = {
+        "output": {"message": {"content": [{"text": "Não há informação suficiente."}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 30, "outputTokens": 5},
+    }
+    saida = responder(_pergunta("P03"), "gerado", indice_local, cliente)
+    cliente.converse.assert_called_once()
+    assert saida.splitlines()[1:] == [
+        f"RESPOSTA: {MENSAGEM_NAO_ENCONTRADO}",
+        "FONTE: nenhuma",
+        "SCORE: 0.56",
+        "STATUS: nao_encontrado",
+    ]
 
 
 def test_saida_mantem_cinco_campos_em_linhas_separadas():
