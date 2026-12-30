@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteAssistantLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:${AWS_REGION}:${AWS_ACCOUNT_ID}:log-group:/aws/lambda/ht-assistente:*"
+    },
+    {
+      "Sid": "ReadPolicyCorpusAndMetadata",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/raw/corpus/*.md",
+        "arn:aws:s3:::${BUCKET_NAME}/raw/metadados.csv"
+      ]
+    },
+    {
+      "Sid": "ListPolicyCorpus",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${BUCKET_NAME}",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "raw/corpus/"
+          ]
+        }
+      }
+    }
+  ]
+}

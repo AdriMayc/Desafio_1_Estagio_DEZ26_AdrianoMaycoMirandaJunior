@@ -5,5 +5,19 @@ __pycache__/
 dados/
 *.zip
 *.env
+.env.*
+!.env.example
+.env/
+.aws/
+.vscode/
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate*
+*.log
 .aws-sam/
+dist/lambda/
+.lambda-build/
+/temp/
 
