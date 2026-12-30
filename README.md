@@ -6,7 +6,7 @@ Desafio 1 individual do Fellowship AWS AI FDE Foundations, Sprints 1 e 2. O proj
 
 ### Usar a função implantada
 
-No console AWS da turma, abra Lambda em us-east-1, selecione ht-assistente e execute um evento de teste privado com o JSON abaixo. Os dois modos usam o Bedrock Guardrails, com cobrança por entrada. O modo gerado também usa o Nova Lite quando a pergunta é permitida e a busca atinge o limiar e o trecho passa pela validação de relevância.
+No console AWS da turma, abra Lambda em us-east-1, selecione ht-assistente e execute um evento de teste privado com o JSON abaixo. Os dois modos usam o Bedrock Guardrails, com cobrança por entrada. No modo gerado, o Nova Lite só é chamado se o Guardrail liberar a pergunta, o score atingir 0,30 e o trecho passar pela validação de relevância.
 
 ```json
 {"pergunta": "Quantos dias por semana posso trabalhar de forma remota?", "modo": "gerado"}
@@ -52,14 +52,16 @@ Os ZIPs são gerados em `dist/lambda/`. Use um nome novo para cada CSV, pois o a
 
 ## Reprodução da implantação AWS
 
+Os passos abaixo descrevem a ordem recomendada para uma nova implantação. Na [execução de 29/12](saidas.md#parte-2--catálogo-e-consultas), o catálogo e as partições foram registrados antes da carga bem-sucedida. As consultas de leitura ocorreram depois da carga.
+
 O ambiente já está ativo. Para uma nova implantação, prossiga **somente após autorização da turma**, com perfil temporário `ht-desafio`, conta individual conferida, região `us-east-1`, custo revisto e modelo liberado. Os scripts de bucket e IAM consultam STS mesmo sem flags de criação. Os comandos desta seção acessam a AWS.
 
 1. Confira a identidade e o bucket previamente mencionado no projeto. Execute `python -m infra.implantar --criar-bucket` apenas se o inventário estiver correto. O script valida um bucket existente sem reconfigurá-lo.
 2. Em uma conta nova, execute `python -m infra.guardrail --criar`. Se já existir, confira a versão publicada de `ht-assistente-guardrail` no Bedrock. Substitua `<ID:VERSAO>` pela referência numerada em ambos os comandos. Execute `python -m infra.implantar_iam --criar-papeis --modelo-autorizado amazon.nova-lite-v1:0 --guardrail <ID:VERSAO>`. Omitir a opção de proteção ao reaplicar o IAM retira a permissão da Lambda.
 3. Ajuste memória e timeout em [config.py](infra/config.py), reempacote e valide localmente. Execute `python -m infra.implantar_lambdas --aplicar --retencao-logs-dias 14 --modelo amazon.nova-lite-v1:0 --guardrail <ID:VERSAO>`. Confira as três funções e faça o [teste isolado de negativa](docs/AWS_GOVERNANCE.md#teste-de-acesso-negado-da-parte-0).
-4. Envie somente os 12 Markdown para `raw/corpus/` e o CSV para `raw/metadados.csv`. Confira os 13 recebimentos, conclusão e reenvio. Configure a saída Athena em `refined/athena-results/`. Execute os arquivos SQL de 01 a 04, uma instrução por vez. Registre resultados e bytes varridos.
-5. Execute `python -m src.verificacao.executar --s3 --corpus-original` após estabilizar a carga do desafio. Compare os resultados antes e depois do reenvio.
-6. Use `python -m src.verificacao.avaliar --aws --destino dados/avaliacao.csv --entrada <USD_por_milhao> --saida <USD_por_milhao>` com as tarifas vigentes. São 20 invocações. Copie as saídas e a comparação para saidas.md. Avalie manualmente fidelidade, exceções e qualificadores de cada trecho. Uma fonte correta por si só é insuficiente.
+4. Envie somente os 12 Markdown para `raw/corpus/` e o CSV para `raw/metadados.csv`. Confira os 13 recebimentos e aguarde o fim do processamento. Execute `python -m src.verificacao.executar --s3 --corpus-original`. Reenvie um arquivo sem alterações, aguarde o processamento e repita a verificação para comparar os resultados.
+5. Configure o workgroup `ht-wg` do Athena com saída em `refined/athena-results/` e limite de 10 MiB por consulta. Substitua `{{BUCKET_NAME}}` nos arquivos SQL. Execute os arquivos de 01 a 04, uma instrução por vez, com a reutilização de resultados desativada. Registre resultados e bytes varridos.
+6. Use `python -m src.verificacao.avaliar --aws --destino dados/avaliacao.csv --entrada <USD_por_milhao> --saida <USD_por_milhao>` com as tarifas vigentes. São 20 invocações do gabarito. O CSV calcula o custo de inferência do Nova. Para reproduzir a [comparação de custo por modo](saidas.md#avaliação-final-na-lambda-em-30122026), some o custo do Guardrail em ambos os modos conforme as unidades registradas nos logs. Confira a fidelidade de cada resposta com o trecho, incluindo exceções e condições.
 7. Registre o cálculo mensal, os logs e a limpeza confirmada. Complete a reflexão pessoal e revise o PR individual.
 
 ## Bônus — expansão da base de políticas
@@ -89,11 +91,11 @@ A versão 1 protege a entrada dos modos extrativo e gerado. Para testar, envie `
 | Athena | 0,000500 |
 | **Total arredondado** | **0,054070** |
 
-A projeção considera 110 verificações de entrada. Perguntas longas podem consumir mais unidades. A retenção dos logs é de 14 dias e a expiração dos resultados Athena também. A [Parte 5](saidas.md#parte-5--custo-e-operação) detalha medições e hipóteses. Confira o consumo da conta durante o uso, pois a estimativa não limita a cobrança.
+A projeção considera 110 verificações de entrada. Perguntas longas podem consumir mais unidades. A retenção dos logs e a expiração dos resultados do Athena são de 14 dias. A estimativa mantém a reserva de 0,4 GB-mês adotada em 29/12. Após a [limpeza de 30/12](saidas.md#logs-e-limpeza), o bucket ocupava 124.755.530 bytes, incluindo dois ZIPs. Confira o consumo da conta durante o uso, pois a estimativa não limita a cobrança.
 
 ## Como usei IA
 
-Em 30/12/2026, pedi ao Codex uma revisão do projeto com base no PDF v4 e nas boas práticas de desenvolvimento. A revisão comparou os insumos com o ZIP original, conferiu `buscar()` com o notebook do Bootcamp e cruzou as 20 saídas do gabarito com os registros salvos. Os 180 testes locais passaram, mas a simulação também reproduziu os falsos positivos sobre auxílio-creche e animais no escritório descritos na [Parte 4](saidas.md#parte-4--assistente). A revisão inicial foi local.
+Em 30/12/2026, pedi ao Codex uma revisão do projeto com base no PDF que detalha a base da montagem do projeto e nas boas práticas de desenvolvimento. A revisão comparou os insumos com o ZIP original, conferiu `buscar()` com o notebook do Bootcamp e cruzou as 20 saídas do gabarito com os registros salvos. Os 180 testes locais passaram, mas a simulação também reproduziu os falsos positivos sobre auxílio-creche e animais no escritório descritos na [Parte 4](saidas.md#parte-4--assistente). A revisão inicial foi local.
 
 Na etapa seguinte, pedi ao Codex que implementasse a validação de relevância nos dois modos, repetisse os testes e a avaliação na AWS, atualizasse as evidências e consolidasse as mudanças no Git. Autorizei a remoção dos ZIPs antigos com preservação do pacote em uso e do anterior. A validação incluiu 202 testes locais, nova reconciliação no S3 e 66 invocações reais da Lambda. As 20 saídas do gabarito foram preservadas e as dez perguntas adicionais sem cobertura receberam `nao_encontrado` nos dois modos. A listagem após a limpeza confirmou os dois pacotes previstos.
 
@@ -111,8 +113,10 @@ Com o **Codex**, revisei a implementação, investiguei falhas e autorizei a imp
 | 1. Ingestão | Implementar processamento incremental com o Copilot e investigar reenvios com o Codex | Eventos no CloudWatch, 12 documentos ignorados após o reenvio e ETags estáveis nos 25 objetos de destino |
 | 2. Catálogo | Preparar o SQL com o Copilot e revisar a ordem de criação e particionamento com o Codex | Três consultas no Athena, incluindo junção, e comparação de leituras com e sem filtro |
 | 3. Qualidade | Criar verificações com o Copilot e aplicar a checklist do workshop com o Codex | Quatro verificações, reconciliação no S3, recuperação de um Parquet removido em memória e simulação de crescimento para 13 documentos |
-| 4. Assistente | Recuperar a busca do Bootcamp com o Copilot e testar instruções, modelos e Guardrails com o Codex | Comparação de respostas com os trechos, testes de bloqueio e nova rodada de 20 saídas com custos e latências |
-| 5. Operação | Preparar empacotamento e estimativas com o Copilot e validar a implantação e o custo com o Codex | Pacotes conferidos, execução real, total de 14 itens da calculadora e remoção da função de teste |
+| 4. Assistente | Recuperar a busca do Bootcamp com o Copilot e usar o Codex para testar modelos, configurar o Guardrail e verificar a relevância do trecho nos dois modos | 66 invocações na Lambda. As 20 saídas do gabarito foram preservadas. As 46 chamadas adicionais cobriram bloqueios, perguntas sem resposta e perguntas com fonte válida. |
+| 5. Operação | Preparar pacotes e estimativas com o Copilot e usar o Codex para conferir a implantação, os custos e a limpeza | Conferência dos 14 itens da calculadora, remoção da função temporária e de quatro ZIPs obsoletos. A listagem do S3 confirmou os pacotes ativo e anterior. |
+
+Na revisão final, pedi ao Codex que comparasse os relatórios com o código, os registros de execução e a configuração da AWS. A conferência distinguiu o histórico das versões anteriores dos resultados de 30/12 e identificou uma [limitação da busca em perguntas curtas](saidas.md#limite-da-busca-em-perguntas-curtas). Também pedi que atualizasse a documentação e a mensagem da validação local dos pacotes.
 
 **Sugestão aceita.** Adotei a reconciliação dinâmica proposta pelo Codex. A simulação com uma política adicional mostrou que os valores fixos reprovavam uma carga correta. Mantive a opção `--corpus-original` para detectar a perda de um documento nas duas zonas durante a avaliação do desafio.
 

@@ -483,7 +483,10 @@ def test_main_sem_aplicar_valida_local_sem_importar_boto3(monkeypatch, capsys):
     assert chamada == [
         (ARQUITETURA_LAMBDA, Path(__file__).resolve().parents[1] / "dist" / "lambda")
     ]
-    assert "Nenhuma chamada AWS foi feita" in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "Nenhuma chamada AWS foi feita" in saida
+    assert "não consulta nem altera a retenção" in saida
+    assert "pendente" not in saida
 
 
 def test_main_exige_retencao_antes_de_importar_boto3(monkeypatch):

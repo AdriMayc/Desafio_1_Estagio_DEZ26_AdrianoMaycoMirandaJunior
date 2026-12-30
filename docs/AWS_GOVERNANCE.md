@@ -4,7 +4,9 @@
 
 Use somente a conta individual da turma, o perfil temporário e `us-east-1`. O guia geral v7 menciona US$ 10 para a conta. O desafio v4 limita este trabalho a **US$ 5 por mês**. Confira o gasto no início e no fim de cada sessão. Custos podem aparecer com atraso. Alertas em 50%, 80% e 100% dependem de permissão e não interrompem o consumo. Confira o [cenário mensal](../README.md#custo-mensal) na Pricing Calculator.
 
-Ajuste memória e timeout em `infra/config.py` com base em duração e memória máxima dos logs. A retenção é explícita na implantação. Considere limite de 10 MB por consulta em workgroup próprio se autorizado. Interrompa a execução se houver repetição de erros, notificações recursivas ou aumento inesperado do consumo.
+Em 30/12/2026, o workgroup `ht-wg` do Athena estava ativo com limite de **10 MiB por consulta** (10.485.760 bytes). A [estimativa de custo](../saidas.md#aws-pricing-calculator-com-guardrails) usa 10 MB faturáveis por consulta como premissa de cálculo. O limite configurado controla o volume varrido.
+
+Ajuste memória e timeout em `infra/config.py` com base na duração e na memória máxima registradas nos logs. Interrompa a execução se houver repetição de erros, notificações recursivas ou aumento inesperado do consumo.
 
 ## 2. IAM
 
@@ -52,7 +54,11 @@ Invoque a função temporária uma vez de modo síncrono. Registre ação, recur
 
 ## 4. Logs e limpeza
 
-Grupos previstos em `/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e `/aws/lambda/ht-assistente`. As verificações emitem JSON no terminal. Preserve as evidências em texto sem credenciais.
+Em 30/12/2026, os grupos `/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e `/aws/lambda/ht-assistente` estavam configurados com retenção de 14 dias. Para reproduzir essa configuração, use `--retencao-logs-dias 14` com `--aplicar`. A validação local dos pacotes não consulta o CloudWatch. As verificações de dados emitem JSON no terminal. Preserve as evidências em texto sem credenciais.
+
+Na [limpeza de 30/12](../saidas.md#logs-e-limpeza), foram removidos quatro ZIPs antigos do assistente. O ambiente permanece disponível para demonstração com o pacote ativo e a versão anterior para recuperação.
+
+### Encerramento após a demonstração
 
 A limpeza é manual porque o bucket pode preexistir e o catálogo, alertas e workgroup podem estar compartilhados. `python -m infra.remover` imprime somente um inventário previsto. Para cada entrada, confira a conta, região, ARN, tags, dependências e registro de criação. Marque explicitamente “confirmo remover <ARN ou chave>” no inventário de trabalho antes de executar a ação no console. Sem prova de propriedade exclusiva, preserve o recurso.
 

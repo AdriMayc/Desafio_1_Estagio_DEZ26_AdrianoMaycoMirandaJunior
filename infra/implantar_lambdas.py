@@ -590,7 +590,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--retencao-logs-dias",
         type=int,
-        help="Obrigatória com --aplicar; ainda não há valor padrão aprovado.",
+        help="Retenção dos logs do CloudWatch em dias. Obrigatória com --aplicar.",
     )
     parser.add_argument("--modelo", default=MODELO_BEDROCK)
     parser.add_argument("--guardrail", metavar="ID:VERSAO")
@@ -607,7 +607,7 @@ def main(argv: list[str] | None = None) -> None:
         _carregar_pacotes(args.architecture, diretorio_pacotes)
         print(
             "Pacotes validados localmente. Nenhuma chamada AWS foi feita. "
-            "A retencao do CloudWatch continua pendente."
+            "A validação local não consulta nem altera a retenção dos logs do CloudWatch."
         )
         return
 

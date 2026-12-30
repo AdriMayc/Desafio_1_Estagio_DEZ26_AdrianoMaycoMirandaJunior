@@ -99,7 +99,7 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 
 ## 6. Auditoria de entrega contra o enunciado v4
 
-Revisão atualizada em 30/12/2026. As evidências estão em [saidas.md](../saidas.md). A conferência abaixo segue as seis dimensões da rubrica das páginas 6 e 7. A nota depende da avaliação da turma.
+Revisão atualizada em 30/12/2026. As evidências estão em [saidas.md](../saidas.md). A conferência abaixo segue as seis dimensões da rubrica da página 7 do PDF v4. A nota depende da avaliação da turma.
 
 | Dimensão | Evidência conferida | Limite da evidência |
 |---|---|---|
@@ -107,8 +107,8 @@ Revisão atualizada em 30/12/2026. As evidências estão em [saidas.md](../saida
 | 2. Ingestão | 13 recebimentos no CloudWatch e 25 ETags estáveis após o reenvio. | A causa da ausência inicial de eventos observados permanece indeterminada. |
 | 3. Catálogo | Duas tabelas, três consultas, junção e medição com e sem filtro. | Redução de 590 bytes sem economia comprovada na fatura. |
 | 4. Qualidade | Quatro controles e reconciliação de 12 documentos e 46 seções no S3. | A perda e a recuperação do Parquet foram reproduzidas em memória. |
-| 5. Assistente | 20 saídas finais, comparação de fidelidade, custo por modo e latências. P10 ficou sem fonte e sem geração. | P04, P05 e P07 perderam detalhes. Após a correção, dez perguntas adicionais sem cobertura ficaram com nao_encontrado nos dois modos. O filtro lexical ainda pode errar em reformulações. |
-| 6. Documentação, custo e IA | README com decisões, alternativas, ferramentas por etapa, estimativa de 14 itens e registro de operação. | A reflexão é individual. Quatro ZIPs obsoletos foram removidos. O ambiente e dois pacotes foram mantidos para demonstração e recuperação. |
+| 5. Assistente | 66 invocações na Lambda. As 20 saídas do gabarito incluem comparação de fidelidade, custos e latências. P10 e as dez perguntas adicionais sem cobertura receberam `nao_encontrado` nos dois modos. | P04, P05 e P07 perderam detalhes. Na simulação local, uma [pergunta curta sobre férias](../saidas.md#limite-da-busca-em-perguntas-curtas) recuperou uma seção sobre venda de dias. |
+| 6. Documentação, custo e IA | README com decisões, alternativas e ferramentas por etapa. Estimativa de 14 itens e [inventário do S3](../saidas.md#logs-e-limpeza) após a remoção de quatro ZIPs antigos. | A estimativa mantém as premissas de 29/12. O ambiente e dois pacotes foram mantidos para demonstração e recuperação. |
 | Stretch | Bedrock Guardrails bloqueou os três casos externos e sete outros casos nos dois modos. | A amostra não garante cobertura para todas as formulações. |
 
 ### Pendências para o autor
@@ -126,9 +126,14 @@ Revisão atualizada em 30/12/2026. As evidências estão em [saidas.md](../saida
 
 ## 8. Controle de alterações
 
-| Versão | Data | Mudança | Autorizado por |
+As datas indicam quando cada etapa ocorreu. Os commits de 30/12 também preservam evidências da execução de 29/12.
+
+| Versão ou registro | Data da etapa | Mudança | Autorizado por |
 |---|---|---|---|
-| 0.9 | 28/12/2026 | Versão inicial, com pendências P1 a P4 | Aluno |
-| 0.10 | 28/12/2026 | Segunda Lambda (`ht-processamento`) torna a carga em `trusted` automática por evento | Aluno |
-| 0.11 | 28/12/2026 | Seleção inicial de Amazon Nova Lite; autorização da turma e acesso da conta continuam pendentes | Aluno |
-| 0.12 | 28/12/2026 | Busca e assistente integrados localmente; pacote Python 3.13 validado sem chamadas AWS | Aluno |
+| 0.9 | 28/12/2026 | Versão inicial das diretrizes | Aluno |
+| 0.10 | 28/12/2026 | A segunda Lambda (`ht-processamento`) automatizou a carga em `trusted` por evento | Aluno |
+| 0.11 | 28/12/2026 | Seleção inicial do Amazon Nova Lite, antes da confirmação do acesso na conta da turma | Aluno |
+| 0.12 | 28/12/2026 | Busca e assistente integrados localmente. Pacote Python 3.13 validado sem chamadas AWS | Aluno |
+| `167d089` | 29/12/2026 | Implantação das três funções, catálogo, consultas, reconciliação e avaliação com Nova Lite e Guardrail v1 na conta da turma | Aluno |
+| `3f4b408` | 30/12/2026 | Validação lexical de relevância nos dois modos, conferência automática do gabarito e 202 testes locais aprovados | Aluno |
+| `51c23b3` | 30/12/2026 | Registro das 66 invocações reais após a atualização e da remoção de quatro ZIPs antigos. Pacotes ativo e anterior preservados | Aluno |
