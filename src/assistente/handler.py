@@ -1,11 +1,8 @@
 """Handler da Lambda assistente."""
 
-import hashlib
 import os
 from collections.abc import Mapping
 from functools import partial
-from pathlib import Path
-import tempfile
 from typing import Any
 
 import boto3
@@ -25,20 +22,8 @@ from src.observabilidade import registrar_evento
 from src.processamento.metadados import ler_metadados_csv
 
 _registrar = partial(registrar_evento, NOME_ASSISTENTE)
-_CACHE_ROOT = Path(tempfile.gettempdir()) / "ht-assistente"
-_CACHE_BUCKET: str | None = None
 _CACHE_ASSINATURA: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
 _CACHE_TITULOS: dict[str, str] = {}
-
-
-def _diretorio_cache(bucket: str) -> Path:
-    identificador = hashlib.sha256(bucket.encode("utf-8")).hexdigest()[:16]
-    return _CACHE_ROOT / identificador
-
-
-def _gravar_cache(caminho: Path, conteudo: bytes) -> None:
-    caminho.parent.mkdir(parents=True, exist_ok=True)
-    caminho.write_bytes(conteudo)
 
 
 def _ler_body(resposta: Mapping[str, Any]) -> bytes:
@@ -69,16 +54,19 @@ def _listar_etags(s3: BaseClient, bucket: str) -> dict[str, str]:
 
 
 def _carregar_indice(s3: BaseClient, bucket: str) -> dict[str, str]:
-    global _CACHE_BUCKET, _CACHE_ASSINATURA, _CACHE_TITULOS
+    global _CACHE_ASSINATURA, _CACHE_TITULOS
 
     resposta_metadados = s3.get_object(Bucket=bucket, Key=METADADOS_KEY)
+    conteudo_metadados = _ler_body(resposta_metadados)
     etag_metadados = resposta_metadados.get("ETag")
     if not isinstance(etag_metadados, str) or not etag_metadados:
         raise RuntimeError("metadados.csv não retornou ETag.")
-    conteudo_metadados = _ler_body(resposta_metadados)
-    metadados = ler_metadados_csv(conteudo_metadados)
-
     etags_corpus = _listar_etags(s3, bucket)
+    assinatura = (bucket, etag_metadados, tuple(sorted(etags_corpus.items())))
+    if _CACHE_ASSINATURA == assinatura:
+        return _CACHE_TITULOS
+
+    metadados = ler_metadados_csv(conteudo_metadados)
     chaves_esperadas = tuple(
         sorted(f"{CORPUS_PREFIX}{item.arquivo}" for item in metadados)
     )
@@ -88,35 +76,21 @@ def _carregar_indice(s3: BaseClient, bucket: str) -> dict[str, str]:
             f"Faltam {len(ausentes)} documentos do corpus no S3."
         )
 
-    assinatura = (
-        bucket,
-        etag_metadados,
-        tuple((chave, etags_corpus[chave]) for chave in chaves_esperadas),
-    )
-    if _CACHE_BUCKET == bucket and _CACHE_ASSINATURA == assinatura:
-        return _CACHE_TITULOS
-
-    diretorio_cache = _diretorio_cache(bucket)
-    caminho_metadados = diretorio_cache / METADADOS_KEY
-    _gravar_cache(caminho_metadados, conteudo_metadados)
-    metadados = ler_metadados_csv(caminho_metadados.read_bytes())
-
     conteudos: dict[str, bytes] = {}
     for metadado in metadados:
         chave = f"{CORPUS_PREFIX}{metadado.arquivo}"
         resposta = s3.get_object(Bucket=bucket, Key=chave)
+        conteudo = _ler_body(resposta)
         if resposta.get("ETag") != etags_corpus[chave]:
             raise RuntimeError(f"O documento {metadado.arquivo} mudou durante a leitura.")
-        conteudo = _ler_body(resposta)
-        caminho_documento = diretorio_cache / chave
-        _gravar_cache(caminho_documento, conteudo)
-        conteudos[metadado.arquivo] = caminho_documento.read_bytes()
+        conteudos[metadado.arquivo] = conteudo
 
+    if s3.head_object(Bucket=bucket, Key=METADADOS_KEY).get("ETag") != etag_metadados:
+        raise RuntimeError("Os metadados mudaram durante a leitura do corpus.")
     documentos, titulos = criar_documentos(metadados, conteudos)
     chunks = criar_chunks(documentos)
     quantidade_chunks, tamanho_vocabulario = configurar_indice(chunks)
 
-    _CACHE_BUCKET = bucket
     _CACHE_ASSINATURA = assinatura
     _CACHE_TITULOS = titulos
     _registrar(
@@ -191,7 +165,7 @@ def handler(event: object, _context: object) -> str:
     cliente_s3 = boto3.client("s3")
     cliente_bedrock = (
         boto3.client("bedrock-runtime", region_name=REGIAO)
-        if modo == "gerado"
+        if modo == "gerado" or "GUARDRAIL" in os.environ
         else None
     )
     return _processar_validado(pergunta, modo, cliente_s3, bucket, cliente_bedrock)

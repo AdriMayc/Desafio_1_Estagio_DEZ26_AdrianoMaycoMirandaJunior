@@ -17,6 +17,7 @@ from infra.config import (
     MEMORIA_PROCESSAMENTO_MB,
     NOME_INGESTAO,
     NOME_PROCESSAMENTO,
+    NOME_ASSISTENTE,
     RUNTIME_LAMBDA,
     TIMEOUT_INGESTAO_SEGUNDOS,
     TIMEOUT_PROCESSAMENTO_SEGUNDOS,
@@ -35,45 +36,15 @@ from infra.implantar_lambdas import (
 )
 
 
-def _criar_zip_fake(diretorio, nome, arquitetura, incluir_pyarrow):
-    caminho = diretorio / f"{nome}-{arquitetura}.zip"
-    arquivos = {
-        "infra/config.py": b"REGIAO = 'us-east-1'\n",
-        "src/__init__.py": b"",
-    }
-    if nome == NOME_INGESTAO:
-        arquivos.update(
-            {
-                "src/ingestao/__init__.py": b"",
-                "src/ingestao/handler.py": b"def handler(event, context): pass\n",
-            }
-        )
-    else:
-        arquivos.update(
-            {
-                "src/processamento/__init__.py": b"",
-                "src/processamento/extrair.py": b"",
-                "src/processamento/handler.py": b"def handler(event, context): pass\n",
-            }
-        )
-    if incluir_pyarrow:
-        sufixo = "x86_64" if arquitetura == "x86_64" else "aarch64"
-        arquivos.update(
-            {
-                "pyarrow/__init__.py": b"",
-                f"pyarrow/_core.cpython-313-{sufixo}-linux-gnu.so": b"native",
-            }
-        )
-    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED) as pacote:
-        for nome_arquivo, conteudo in arquivos.items():
-            pacote.writestr(nome_arquivo, conteudo)
-    return caminho
-
-
 def _criar_pacotes_fake(diretorio, arquitetura="x86_64"):
-    diretorio.mkdir(parents=True, exist_ok=True)
-    _criar_zip_fake(diretorio, NOME_INGESTAO, arquitetura, False)
-    _criar_zip_fake(diretorio, NOME_PROCESSAMENTO, arquitetura, True)
+    from infra.empacotar_lambdas import empacotar_lambdas
+    from test_empacotar_lambdas import _instalar_assistente_falso, _instalar_pyarrow_falso
+
+    empacotar_lambdas(
+        arquitetura, diretorio_saida=diretorio, diretorio_temporario=diretorio,
+        instalador_pyarrow=_instalar_pyarrow_falso,
+        instalador_assistente=_instalar_assistente_falso,
+    )
 
 
 def _erro_aws(codigo, operacao):
@@ -92,6 +63,7 @@ def test_configuracoes_usa_runtime_papeis_e_limites_propostos():
     assert [funcao.nome for funcao in funcoes] == [
         NOME_INGESTAO,
         NOME_PROCESSAMENTO,
+        NOME_ASSISTENTE,
     ]
     assert funcoes[0].handler == "src.ingestao.handler.handler"
     assert funcoes[0].memoria_mb == MEMORIA_INGESTAO_MB == 128
@@ -123,7 +95,7 @@ def test_carregar_pacotes_valida_handler_e_pyarrow_por_funcao(
 
     pacotes = _carregar_pacotes(arquitetura, tmp_path)
 
-    assert set(pacotes) == {NOME_INGESTAO, NOME_PROCESSAMENTO}
+    assert set(pacotes) == {NOME_INGESTAO, NOME_PROCESSAMENTO, NOME_ASSISTENTE}
     with zipfile.ZipFile(io.BytesIO(pacotes[NOME_INGESTAO])) as pacote_ingestao:
         assert "src/ingestao/handler.py" in pacote_ingestao.namelist()
         assert not any(
@@ -342,9 +314,7 @@ def test_criar_funcao_define_runtime_arquitetura_bucket_e_tags():
         "GetFunction",
     )
     cliente_lambda.create_function.return_value = {
-        "Configuration": {
-            "FunctionArn": "arn:aws:lambda:us-east-1:123:function:ht-processamento"
-        }
+        "FunctionArn": "arn:aws:lambda:us-east-1:123:function:ht-processamento"
     }
     definicao = _configuracoes_funcoes("x86_64", Path("dist/lambda"))[1]
 
@@ -422,18 +392,27 @@ def test_provisiona_pipeline_com_roles_logs_permissao_e_evento_restritos(tmp_pat
 
     cliente_lambda.get_function.side_effect = funcao_ausente
     cliente_lambda.create_function.side_effect = lambda FunctionName, **kwargs: {
-        "Configuration": {
-            "FunctionArn": (
-                f"arn:aws:lambda:us-east-1:{conta_id}:function:{FunctionName}"
-            )
-        }
+        "FunctionArn": (
+            f"arn:aws:lambda:us-east-1:{conta_id}:function:{FunctionName}"
+        )
     }
 
     iam = Mock()
 
+    from infra.iam import carregar_documentos_iam
+    documentos = carregar_documentos_iam(conta_id)
+    iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+    iam.list_role_policies.side_effect = lambda RoleName: {
+        "PolicyNames": [f"{RoleName[:-5]}-permissions"]
+    }
+    iam.get_role_policy.side_effect = lambda RoleName, PolicyName: {
+        "PolicyDocument": documentos[RoleName]
+    }
+
     def papel_existente(RoleName):
         return {
             "Role": {
+                "AssumeRolePolicyDocument": documentos["trust_lambda"],
                 "Arn": f"arn:aws:iam::{conta_id}:role/{RoleName}",
                 "Tags": [
                     {"Key": "Name", "Value": RoleName},
@@ -445,6 +424,8 @@ def test_provisiona_pipeline_com_roles_logs_permissao_e_evento_restritos(tmp_pat
     iam.get_role.side_effect = papel_existente
     logs = Mock()
     s3 = Mock()
+    from test_implantar import configurar_controles
+    configurar_controles(s3)
     s3.get_bucket_location.return_value = {"LocationConstraint": None}
     s3.get_bucket_tagging.return_value = {
         "TagSet": [
@@ -466,12 +447,12 @@ def test_provisiona_pipeline_com_roles_logs_permissao_e_evento_restritos(tmp_pat
         7,
     )
 
-    assert set(resultado) == {NOME_INGESTAO, NOME_PROCESSAMENTO}
+    assert set(resultado) == {NOME_INGESTAO, NOME_PROCESSAMENTO, NOME_ASSISTENTE}
     assert [
         chamada.kwargs["FunctionName"]
         for chamada in cliente_lambda.create_function.call_args_list
-    ] == [NOME_PROCESSAMENTO, NOME_INGESTAO]
-    assert logs.put_retention_policy.call_count == 2
+    ] == [NOME_PROCESSAMENTO, NOME_INGESTAO, NOME_ASSISTENTE]
+    assert logs.put_retention_policy.call_count == 3
     cliente_lambda.add_permission.assert_called_once_with(
         FunctionName=NOME_INGESTAO,
         StatementId="allow-s3-raw-created",

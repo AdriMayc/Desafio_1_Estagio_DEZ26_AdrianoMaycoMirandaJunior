@@ -72,7 +72,7 @@ def verificar_qualidade(
     nulos: dict[str, int] = {}
     for nome_coluna in documentos.column_names:
         nulos[f"documentos.{nome_coluna}"] = documentos.column(nome_coluna).null_count
-    for chave, status, tabela in chunks:
+    for chave, _, tabela in chunks:
         for nome_coluna in tabela.column_names:
             nulos[f"{chave}.{nome_coluna}"] = (
                 tabela.column(nome_coluna).null_count
@@ -172,6 +172,10 @@ def verificar_qualidade(
                 },
                 "colunas_chunks": {
                     chave: tabela.column_names for chave, _, tabela in chunks
+                },
+                "tipos_chunks": {
+                    chave: {campo.name: str(campo.type) for campo in tabela.schema}
+                    for chave, _, tabela in chunks
                 },
                 "particoes_status": [
                     {"chave": chave, "status": status}

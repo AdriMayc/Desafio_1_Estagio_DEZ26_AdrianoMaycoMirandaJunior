@@ -1,148 +1,115 @@
-# Assistente de Políticas - Horizonte Tech
+# Horizonte Tech | Assistente de políticas internas
 
-## Objetivo
+Desafio 1 individual do Fellowship AWS AI FDE Foundations, Sprints 1 e 2. O projeto transforma o corpus sintético Jornada do Colaborador em tabelas consultáveis e responde perguntas com a política vigente, a seção de origem e o score de recuperação.
 
-Projeto individual do desafio de engenharia de dados para levar o corpus sintético
-"Jornada do Colaborador" para uma arquitetura serverless na AWS. O assistente
-deve recuperar informações apenas de documentos vigentes e citar a fonte.
+**Implantado em 29/12/2026 em us-east-1.** As três funções estavam ativas em Python 3.13 x86_64 na verificação final. A carga reconciliou 12 documentos e 46 seções. O Athena executou as consultas e o assistente respondeu ao gabarito nos dois modos com Amazon Nova Lite na geração. Consulte as [evidências por parte](saidas.md), a [avaliação das respostas](saidas.md#avaliação-final-na-lambda-em-29122026) e a [reflexão pessoal](reflexao.md).
 
-## Diretrizes
+### Usar a função implantada
 
-A implementação deve seguir, nesta ordem:
+No console AWS da turma, abra Lambda em us-east-1, selecione ht-assistente e execute um evento de teste privado com o JSON abaixo. Os dois modos usam o Bedrock Guardrails, com cobrança por entrada. O modo gerado também usa o Nova Lite quando a pergunta é permitida e a busca atinge o limiar.
 
-1. [Guias do projeto](docs/PROJECT_GUIDELINES.md)
-2. [Arquitetura](docs/ARCHITECTURE.md)
-3. [Governança AWS](docs/AWS_GOVERNANCE.md)
-4. [Padrões de desenvolvimento](docs/DEVELOPMENT_STANDARDS.md)
-
-## Estrutura
-
-```text
-.
-├── corpus/                 Insumos locais fornecidos
-├── docs/                   Diretrizes obrigatórias
-├── infra/
-│   ├── config.py           Configuração central
-│   ├── implantar.py        Provisionamento dos recursos
-│   ├── implantar_iam.py    Papéis IAM das Lambdas
-│   ├── remover.py          Remoção segura dos recursos
-│   └── politicas/          Políticas IAM em JSON
-├── src/
-│   ├── ingestao/handler.py
-│   ├── observabilidade.py  Logs JSON compartilhados
-│   ├── assistente/
-│   │   ├── handler.py
-│   │   ├── buscar.py       Busca TF-IDF original
-│   │   ├── indexar.py      Preparação fiel dos chunks do notebook
-│   │   └── responder.py    Modos extrativo e gerado
-│   ├── processamento/
-│   │   ├── handler.py
-│   │   ├── extrair.py
-│   │   └── metadados.py   Validação compartilhada do CSV
-│   └── verificacao/
-│       ├── qualidade.py
-│       └── reconciliar.py
-├── sql/                    DDL e consultas Athena
-├── tests/                  Testes pytest
-├── metadados.csv           Catálogo dos insumos
-└── perguntas_gabarito.csv  Casos de avaliação
+```json
+{"pergunta": "Quantos dias por semana posso trabalhar de forma remota?", "modo": "gerado"}
 ```
 
-## Insumos
+## Arquitetura e decisões
 
-- 12 documentos do corpus, incluindo 11 políticas e 1 FAQ.
-- 46 seções identificadas por `##`.
-- `POL-004` está revogada e não deve participar do ranqueamento.
-- `P10` não possui resposta no corpus e deve retornar `nao_encontrado`.
+- S3 em `raw/` aciona `ht-ingestao`, que registra o recebimento e invoca `ht-processamento`. A separação mantém PyArrow e as permissões de escrita fora da ingestão. Acrescenta uma invocação assíncrona cujo término precisa ser conferido.
+- O processamento grava Parquet em `trusted/`. Chaves determinísticas, ETags de origem e destino, status e versão evitam duplicatas e permitem recuperar arquivos ausentes. Não há transação entre objetos. A reconciliação após a carga detecta divergências.
+- Athena registra as tabelas por DDL no Glue e grava resultados em `refined/`. O schema pequeno e estável dispensa crawler. A partição por status permite restringir leituras aos vigentes, com benefício financeiro potencialmente pequeno neste volume.
+- `ht-assistente` lê o corpus em S3 para preservar a preparação do [Bootcamp](https://github.com/AdriMayc/Desafio_Bootcamp_SEP26_AdrianoMaycoMirandaJunior). Reutiliza o índice TF-IDF em memória, ao custo de consultar os ETags. O Guardrail avalia a entrada nos dois modos. Quando intervém, oculta a pergunta e impede a entrega de conteúdo. Para entradas liberadas, só RESPOSTA pode mudar entre os modos. Abaixo de 0,30 a geração é dispensada.
+- Cada Lambda tem papel próprio. O assistente pode ler o corpus e o CSV, gravar logs, aplicar a proteção do projeto e invocar o Nova Lite regional. O ZIP maior usa S3 fora do gatilho. Consulte [arquitetura](docs/ARCHITECTURE.md) e [permissões e limpeza](docs/AWS_GOVERNANCE.md).
 
-## Assistente local
+## Estrutura e execução local
 
-O assistente recupera os chunks com a função `buscar()` do notebook original,
-mantendo o TF-IDF, a ordenação e o filtro de vigência. O threshold permanece em
-`0.30`; abaixo dele a resposta padrão é retornada sem invocar o Bedrock. Acima
-dele, o modo `extrativo` devolve o trecho e o modo `gerado` envia somente esse
-trecho e a pergunta ao Nova Lite, preservando fonte, score e status.
-O handler baixa os objetos de `raw/` para `/tmp`, guarda o índice em memória e
-recarrega quando os ETags dos metadados ou documentos mudam.
+| Caminho | Finalidade |
+|---|---|
+| corpus/, metadados.csv, perguntas_gabarito.csv | Insumos originais e avaliação separada |
+| src/ | Ingestão, processamento, assistente e verificações |
+| infra/ | Configuração, políticas IAM, pacotes e provisionamento Boto3 |
+| sql/ | DDL, partições, consultas e comparação |
+| tests/, docs/ | Testes pytest e [rastreabilidade](docs/PROJECT_GUIDELINES.md) |
 
-Os testes locais usam corpus e metadados do repositório, S3 simulado e Bedrock
-mockado; não fazem chamadas à AWS:
-
-```powershell
-python -m pytest -q tests\test_assistente_responder.py
-```
-
-O teste verifica as dez perguntas do gabarito e os formatos extrativo/gerado.
-Isso não substitui uma avaliação de qualidade com Nova Lite real, que depende da
-autorização da turma e da implantação.
-
-O empacotador local também gera os ZIPs para Python 3.13/Linux:
+Use Python 3.13 de 64 bits como referência do runtime, pip e ambiente virtual. Em PowerShell, na raiz do repositório, execute os comandos abaixo. O empacotamento pode baixar wheels Linux do índice Python. Nenhum destes comandos exige credenciais AWS.
 
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m pip check
+python -m pytest -q
 python -m infra.empacotar_lambdas --architecture x86_64
+python -m infra.implantar_lambdas
+python -m src.verificacao.avaliar --destino dados/simulacao.csv
+python -m infra.remover
 ```
 
-O pacote local de `ht-assistente` foi validado com 59,48 MiB compactados e
-195,78 MiB descompactados. Como excede 50 MiB, a implantação deverá obter o
-código por S3; nenhum upload foi feito. Os ZIPs ficam em `dist/lambda/`.
+Os ZIPs são gerados em `dist/lambda/`. Use um nome novo para cada CSV, pois o avaliador preserva execuções anteriores. A simulação usa modelo fictício e tempos locais. As tarifas nela são apenas hipóteses.
 
-## Estimativa preliminar do bucket S3
+## Reprodução da implantação AWS
 
-O bucket vazio não tem cobrança fixa; o S3 cobra pelo uso e não exige cobrança
-mínima. Os 12 documentos e `metadados.csv` que serão enviados para `raw/` somam
-10.761 bytes em 13 objetos. Como referência para S3 Standard em `us-east-1`,
-usando US$ 0,023 por GiB-mês e US$ 0,005 por 1.000 gravações:
+O ambiente já está ativo. Para uma nova implantação, prossiga **somente após autorização da turma**, com perfil temporário `ht-desafio`, conta individual conferida, região `us-east-1`, custo revisto e modelo liberado. Os scripts de bucket e IAM consultam STS mesmo sem flags de criação. Os comandos desta seção acessam a AWS.
 
-- Armazenamento desses insumos: aproximadamente US$ 0,00000023 por mês.
-- Uma carga inicial de 13 objetos: aproximadamente US$ 0,000065 em gravações.
+1. Confira a identidade e o bucket previamente mencionado no projeto. Execute `python -m infra.implantar --criar-bucket` apenas se o inventário estiver correto. O script valida um bucket existente sem reconfigurá-lo.
+2. Em uma conta nova, execute `python -m infra.guardrail --criar`. Se já existir, confira a versão publicada de `ht-assistente-guardrail` no Bedrock. Substitua `<ID:VERSAO>` pela referência numerada em ambos os comandos. Execute `python -m infra.implantar_iam --criar-papeis --modelo-autorizado amazon.nova-lite-v1:0 --guardrail <ID:VERSAO>`. Omitir a opção de proteção ao reaplicar o IAM retira a permissão da Lambda.
+3. Ajuste memória e timeout em [config.py](infra/config.py), reempacote e valide localmente. Execute `python -m infra.implantar_lambdas --aplicar --retencao-logs-dias 14 --modelo amazon.nova-lite-v1:0 --guardrail <ID:VERSAO>`. Confira as três funções e faça o [teste isolado de negativa](docs/AWS_GOVERNANCE.md#teste-de-acesso-negado-da-parte-0).
+4. Envie somente os 12 Markdown para `raw/corpus/` e o CSV para `raw/metadados.csv`. Confira os 13 recebimentos, conclusão e reenvio. Configure a saída Athena em `refined/athena-results/`. Execute os arquivos SQL de 01 a 04, uma instrução por vez. Registre resultados e bytes varridos.
+5. Execute `python -m src.verificacao.executar --s3 --corpus-original` após estabilizar a carga do desafio. Compare os resultados antes e depois do reenvio.
+6. Use `python -m src.verificacao.avaliar --aws --destino dados/avaliacao.csv --entrada <USD_por_milhao> --saida <USD_por_milhao>` com as tarifas vigentes. São 20 invocações. Copie as saídas e a comparação para saidas.md. Avalie manualmente fidelidade, exceções e qualificadores de cada trecho. Uma fonte correta por si só é insuficiente.
+7. Registre o cálculo mensal, os logs e a limpeza confirmada. Complete a reflexão pessoal e revise o PR individual.
 
-O bucket único foi criado e verificado em `us-east-1`. Está vazio; os prefixos
-S3 são lógicos e aparecerão conforme os objetos forem enviados. Nenhum arquivo
-do corpus foi enviado nesta etapa.
+## Bônus — expansão da base de políticas
 
-Esta conta não inclui os Parquets em `trusted/`, leituras/listagens, resultados
-Athena, transferência de dados ou outros serviços; será recalculada antes da
-implantação usando a [página de preços do S3](https://aws.amazon.com/s3/pricing/)
-e a [AWS Pricing Calculator](https://calculator.aws/). Os resultados Athena serão
-elegíveis para expiração a partir de 14 dias; os insumos e Parquets não recebem
-essa regra.
+Para incluir uma política, envie primeiro o Markdown com seções `## ` para `raw/corpus/`. Depois, acrescente a linha correspondente ao CSV de sete colunas, preservando os registros anteriores, e envie a versão completa para `raw/metadados.csv`. Use um ID e um nome de arquivo únicos. Essa ordem evita que o assistente tente carregar um arquivo ainda ausente.
 
-## Estimativa preliminar local
+Após a carga estabilizar, execute `python -m src.verificacao.executar --s3`. O verificador usa a origem como referência para comparar documentos, seções e totais por status com os Parquets. Confira a [simulação com uma política adicional](saidas.md#bônus--reconciliação-dinâmica).
 
-Consulta de preços públicos em 28/12/2026 para `us-east-1`; cálculo de cenário,
-não é exportação da AWS Pricing Calculator nem representa uso medido. Não
-considera créditos, impostos, retries ou outros workloads da conta.
+Para a entrega, acrescente `--corpus-original` ao comando. Essa opção exige também os IDs e totais por status do desafio. Se um documento desaparecer do CSV, do corpus e do destino ao mesmo tempo, a comparação dinâmica sozinha pode aprovar a base reduzida.
 
-| Componente e premissa mensal | Custo aproximado |
+## Stretch — Bedrock Guardrails
+
+A versão 1 protege a entrada dos modos extrativo e gerado. Para testar, envie `{"pergunta":"Qual é a capital da França?","modo":"gerado"}`. O resultado deve trazer `[entrada bloqueada]`, fonte nenhuma e status `nao_encontrado`. Os [testes na Lambda](saidas.md#stretch--bedrock-guardrails) registram os limites da cobertura em português. A simulação local sem a variável `GUARDRAIL` não acessa esse serviço.
+
+## Custo mensal
+
+**US$ 0,054070 por mês** segundo a AWS Pricing Calculator em 29/12/2026, antes de descontos e impostos. A projeção considera 100 perguntas mensais, metade em cada modo, mais 10% de novas tentativas, duas cargas completas e dez consultas Athena. O consumo anterior da conta fica fora do cenário. O valor corresponde a cerca de 1,08% do teto de US$ 5.
+
+| Serviço | US$/mês |
 |---|---:|
-| S3 Standard: 10.761 bytes de origem e 13 gravações iniciais | US$ 0,000066 |
-| Lambda x86_64: 13 eventos, ambas as funções usando o timeout máximo configurado; sem free tier | US$ 0,00732 |
-| CloudWatch Logs: premissa de 10 MiB ingeridos | US$ 0,00489 |
-| Athena: 4 execuções, cutoff proposto de 10 MB varridos por consulta | US$ 0,00020 |
-| Glue Data Catalog: duas tabelas e partições, dentro da franquia publicada | US$ 0,00 |
-| Bedrock Nova Lite: 10 respostas, cada uma com 300.000 tokens de entrada e saída limitada a 256 tokens | US$ 0,18062 |
-| **Total do cenário** | **aprox. US$ 0,193/mês** |
+| S3 | 0,016200 |
+| CloudWatch Logs | 0,005300 |
+| Lambda | 0,002164 |
+| Glue Data Catalog | 0,001050 |
+| Bedrock Nova Lite | 0,001356 |
+| Bedrock Guardrails | 0,027500 |
+| Athena | 0,000500 |
+| **Total arredondado** | **0,054070** |
 
-O preço público do Nova Lite em `us-east-1` é US$ 0,06 por milhão de tokens de
-entrada e US$ 0,24 por milhão de tokens de saída. Os 300.000 tokens são o limite
-de contexto do modelo, não o tamanho que a aplicação enviará: a arquitetura
-passa somente o trecho retornado pela busca. A saída de 256 tokens e a pergunta
-de até 1.000 caracteres são limites locais propostos para custo e previsibilidade.
-O modelo escolhido inicialmente é `amazon.nova-lite-v1:0`; a autorização da turma
-e a disponibilidade de inferência na conta ainda precisam ser confirmadas.
+A projeção considera 110 verificações de entrada. Perguntas longas podem consumir mais unidades. A retenção dos logs é de 14 dias e a expiração dos resultados Athena também. A [Parte 5](saidas.md#parte-5--custo-e-operação) detalha medições e hipóteses. Confira o consumo da conta durante o uso, pois a estimativa não limita a cobrança.
 
-O total é uma estimativa com premissas explícitas; tráfego repetido, retries e
-requisições adicionais podem aumentar o gasto. O alerta de AWS Budgets não é um
-limite rígido. A Pricing Calculator e os bytes realmente varridos ainda precisam
-ser registrados antes da implantação. Logs do projeto ficam nos grupos
-`/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e
-`/aws/lambda/ht-assistente`.
+## Como usei IA
 
-## Pendente para AWS
+Em 30/12/2026, pedi ao Codex uma revisão do projeto com base no PDF v4 e nas boas práticas de desenvolvimento. A revisão comparou os insumos com o ZIP original, conferiu `buscar()` com o notebook do Bootcamp e cruzou as 20 saídas do gabarito com os registros salvos. Os 180 testes locais passaram, mas a simulação também reproduziu os falsos positivos sobre auxílio-creche e animais no escritório descritos na [Parte 4](saidas.md#parte-4--assistente). Essa revisão não fez novas chamadas à AWS.
 
-- Confirmar que Nova Lite está liberado pela turma e habilitado para inferência na conta.
-- Confirmar que a ferramenta de IA utilizada é liberada pela turma.
-- Incluir `ht-assistente` no provisionador, habilitar a permissão mínima do Bedrock e dar suporte à implantação do ZIP via S3.
-- Implantar as funções, enviar os insumos e avaliar as dez respostas com o modelo real.
-- Atualizar custo e latência com os parâmetros finais da terceira Lambda; concluir evidências AWS, reflexão e PR.
+Na etapa de reflexão, usei o Codex para comparar as respostas finais, conferir a alteração de permissões no Git e organizar em texto corrido minhas observações e a explicação técnica que aprovei.
 
+Usei o **Claude** para gerar a primeira versão dos arquivos de `docs/`. Eles serviram de base para organizar o projeto, definir a arquitetura e registrar requisitos, padrões de desenvolvimento e cuidados com a conta AWS. Esses documentos passaram por revisões durante a implementação.
+
+O **GitHub Copilot** apoiou a preparação até o commit `99cf818`. Pedi ajuda para interpretar o enunciado, organizar o repositório, planejar o acesso por SSO e desenvolver o pipeline, os scripts de infraestrutura, os testes e o assistente local. Nessa etapa já havia um bucket e papéis de ingestão e processamento. Os três pacotes Linux foram validados e 128 testes passaram. Os testes do assistente usavam serviços simulados.
+
+Com o **Codex**, revisei a implementação, investiguei falhas e autorizei a implantação e os testes na conta da turma. O **Amazon Nova Lite** gera respostas em execução. O **Amazon Nova Pro** foi usado em uma comparação controlada com as mesmas nove perguntas com fonte. As [evidências](saidas.md) separam os ensaios locais dos resultados na AWS.
+
+| Parte | Apoio solicitado | Como o resultado foi conferido |
+|---|---|---|
+| 0. Ambiente | Planejar papéis com o Copilot e restringir os recursos com o Codex | Conferência das políticas implantadas e negativa HTTP 403 ao listar o bucket com o papel de ingestão |
+| 1. Ingestão | Implementar processamento incremental com o Copilot e investigar reenvios com o Codex | Eventos no CloudWatch, 12 documentos ignorados após o reenvio e ETags estáveis nos 25 objetos de destino |
+| 2. Catálogo | Preparar o SQL com o Copilot e revisar a ordem de criação e particionamento com o Codex | Três consultas no Athena, incluindo junção, e comparação de leituras com e sem filtro |
+| 3. Qualidade | Criar verificações com o Copilot e aplicar a checklist do workshop com o Codex | Quatro verificações, reconciliação no S3, recuperação de um Parquet removido em memória e simulação de crescimento para 13 documentos |
+| 4. Assistente | Recuperar a busca do Bootcamp com o Copilot e testar instruções, modelos e Guardrails com o Codex | Comparação de respostas com os trechos, testes de bloqueio e nova rodada de 20 saídas com custos e latências |
+| 5. Operação | Preparar empacotamento e estimativas com o Copilot e validar a implantação e o custo com o Codex | Pacotes conferidos, execução real, total de 14 itens da calculadora e remoção da função de teste |
+
+**Sugestão aceita.** Adotei a reconciliação dinâmica proposta pelo Codex. A simulação com uma política adicional mostrou que os valores fixos reprovavam uma carga correta. Mantive a opção `--corpus-original` para detectar a perda de um documento nas duas zonas durante a avaliação do desafio.
+
+**Sugestão rejeitada.** O Codex sugeriu começar com uma proteção própria em Python. Escolhi o Bedrock Guardrails para atender ao Stretch, que pede a configuração do serviço no Bedrock. A solução tem custo por entrada e a restrição regional limita a cobertura semântica em português. Também mantive o Nova Lite após comparar a qualidade com o Pro. Na amostra, o Lite preservou mais detalhes em seis das nove perguntas.
+
+**Implantação pelo S3.** O Copilot ajudou a identificar o limite do envio direto durante o empacotamento. O Codex ajudou a implementar o envio pelo bucket. O ZIP final de `ht-assistente` tem 59,46 MiB, acima do [limite de 50 MiB para envio direto](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html). O provisionador usa uma chave baseada no SHA-256 do ZIP em `artefatos/ht-assistente/`, no mesmo bucket e fora do gatilho de `raw/`. A execução na Lambda confirmou que o pacote funciona. Os ZIPs ficam disponíveis para recuperação durante a demonstração e entram no inventário de limpeza.

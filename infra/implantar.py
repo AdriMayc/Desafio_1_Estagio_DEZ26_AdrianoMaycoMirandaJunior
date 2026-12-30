@@ -30,8 +30,11 @@ def validar_contexto(identidade: Mapping[str, str], regiao: str | None) -> str:
     return nome_bucket(conta_id)
 
 
-def validar_bucket_existente(s3: BaseClient, bucket: str) -> None:
-    resposta_regiao = s3.get_bucket_location(Bucket=bucket)
+def validar_bucket_existente(s3: BaseClient, bucket: str, conta_id: str) -> None:
+    if bucket != nome_bucket(conta_id):
+        raise ValueError("Bucket incompatível com a conta.")
+    alvo = {"Bucket": bucket, "ExpectedBucketOwner": conta_id}
+    resposta_regiao = s3.get_bucket_location(**alvo)
     regiao_bucket = resposta_regiao.get("LocationConstraint") or "us-east-1"
     if regiao_bucket != REGIAO:
         raise RuntimeError(
@@ -39,7 +42,7 @@ def validar_bucket_existente(s3: BaseClient, bucket: str) -> None:
         )
 
     try:
-        resposta_tags = s3.get_bucket_tagging(Bucket=bucket)
+        resposta_tags = s3.get_bucket_tagging(**alvo)
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") == "NoSuchTagSet":
             raise RuntimeError(
@@ -54,92 +57,90 @@ def validar_bucket_existente(s3: BaseClient, bucket: str) -> None:
             "não será alterado."
         )
 
+    bloqueio = s3.get_public_access_block(**alvo)["PublicAccessBlockConfiguration"]
+    if bloqueio != _BLOQUEIO:
+        raise RuntimeError("Bloqueio de acesso público incompleto. Revise o bucket.")
+    if s3.get_bucket_ownership_controls(**alvo)["OwnershipControls"] != _PROPRIEDADE:
+        raise RuntimeError("Controle de propriedade divergente. Revise o bucket.")
+    regras = s3.get_bucket_encryption(**alvo)["ServerSideEncryptionConfiguration"]["Rules"]
+    if len(regras) != 1 or regras[0].get("ApplyServerSideEncryptionByDefault") != _AES:
+        raise RuntimeError("Criptografia divergente. Revise o bucket.")
+    politica = json.loads(s3.get_bucket_policy(**alvo)["Policy"])
+    if politica != _politica_tls(bucket):
+        raise RuntimeError("Política S3 divergente. Revise manualmente, sem sobrescrever.")
+    if s3.get_bucket_lifecycle_configuration(**alvo)["Rules"] != _CICLO["Rules"]:
+        raise RuntimeError("Ciclo de vida divergente. Revise manualmente, sem sobrescrever.")
+
+
+_BLOQUEIO = {
+    "BlockPublicAcls": True,
+    "IgnorePublicAcls": True,
+    "BlockPublicPolicy": True,
+    "RestrictPublicBuckets": True,
+}
+_PROPRIEDADE = {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]}
+_AES = {"SSEAlgorithm": "AES256"}
+_CICLO = {
+    "Rules": [{
+        "ID": f"expire-athena-results-after-{ATHENA_RESULTS_RETENTION_DAYS}-days",
+        "Filter": {"Prefix": ATHENA_RESULTS_PREFIX},
+        "Status": "Enabled",
+        "Expiration": {"Days": ATHENA_RESULTS_RETENTION_DAYS},
+    }]
+}
+
+
+def _politica_tls(bucket: str) -> dict:
+    arn = f"arn:aws:s3:::{bucket}"
+    return {
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Sid": "DenyInsecureTransport",
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": "s3:*",
+            "Resource": [arn, f"{arn}/*"],
+            "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+        }],
+    }
+
 
 def criar_bucket(s3: BaseClient, conta_id: str) -> str:
     if s3.meta.region_name != REGIAO:
         raise ValueError(f"O cliente S3 deve usar a região {REGIAO}.")
 
     bucket = nome_bucket(conta_id)
+    alvo = {"Bucket": bucket, "ExpectedBucketOwner": conta_id}
     try:
-        s3.create_bucket(Bucket=bucket)
+        s3.head_bucket(**alvo)
     except ClientError as error:
-        if error.response.get("Error", {}).get("Code") != "BucketAlreadyOwnedByYou":
+        codigo = error.response["Error"]["Code"]
+        status = error.response["ResponseMetadata"]["HTTPStatusCode"]
+        if status != 404 or codigo not in {"404", "NoSuchBucket", "NotFound"}:
             raise
-        validar_bucket_existente(s3, bucket)
     else:
-        s3.put_bucket_tagging(
-            Bucket=bucket,
-            Tagging={
-                "TagSet": [
-                    {"Key": "Name", "Value": bucket},
-                    {"Key": "Project", "Value": "horizontetech"},
-                ]
-            },
-        )
+        validar_bucket_existente(s3, bucket, conta_id)
+        return bucket
 
-    s3.put_public_access_block(
-        Bucket=bucket,
-        PublicAccessBlockConfiguration={
-            "BlockPublicAcls": True,
-            "IgnorePublicAcls": True,
-            "BlockPublicPolicy": True,
-            "RestrictPublicBuckets": True,
-        },
+    # Não repetir CreateBucket em caso de conflito. Em us-east-1 isso pode alterar ACLs.
+    s3.create_bucket(Bucket=bucket)
+    s3.put_bucket_tagging(
+        **alvo,
+        Tagging={"TagSet": [
+            {"Key": "Name", "Value": bucket},
+            {"Key": "Project", "Value": "horizontetech"},
+        ]},
     )
-    s3.put_bucket_ownership_controls(
-        Bucket=bucket,
-        OwnershipControls={
-            "Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}],
-        },
-    )
+    s3.put_public_access_block(**alvo, PublicAccessBlockConfiguration=_BLOQUEIO)
+    s3.put_bucket_ownership_controls(**alvo, OwnershipControls=_PROPRIEDADE)
     s3.put_bucket_encryption(
-        Bucket=bucket,
+        **alvo,
         ServerSideEncryptionConfiguration={
-            "Rules": [
-                {
-                    "ApplyServerSideEncryptionByDefault": {
-                        "SSEAlgorithm": "AES256",
-                    }
-                }
-            ]
+            "Rules": [{"ApplyServerSideEncryptionByDefault": _AES}]
         },
     )
-    s3.put_bucket_policy(
-        Bucket=bucket,
-        Policy=json.dumps(
-            {
-                "Version": "2012-10-17",
-                "Statement": [
-                    {
-                        "Sid": "DenyInsecureTransport",
-                        "Effect": "Deny",
-                        "Principal": "*",
-                        "Action": "s3:*",
-                        "Resource": [
-                            f"arn:aws:s3:::{bucket}",
-                            f"arn:aws:s3:::{bucket}/*",
-                        ],
-                        "Condition": {
-                            "Bool": {"aws:SecureTransport": "false"},
-                        },
-                    }
-                ],
-            }
-        ),
-    )
-    s3.put_bucket_lifecycle_configuration(
-        Bucket=bucket,
-        LifecycleConfiguration={
-            "Rules": [
-                {
-                    "ID": "expire-athena-results-after-14-days",
-                    "Filter": {"Prefix": ATHENA_RESULTS_PREFIX},
-                    "Status": "Enabled",
-                    "Expiration": {"Days": ATHENA_RESULTS_RETENTION_DAYS},
-                }
-            ]
-        },
-    )
+    s3.put_bucket_policy(**alvo, Policy=json.dumps(_politica_tls(bucket)))
+    s3.put_bucket_lifecycle_configuration(**alvo, LifecycleConfiguration=_CICLO)
     return bucket
 
 

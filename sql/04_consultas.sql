@@ -13,12 +13,18 @@ WHERE d.status = 'vigente'
   AND c.status = 'vigente'
 ORDER BY d.doc_id, c.secao;
 
--- Q3a/Q3b: comparar bytes varridos com e sem filtro de partição.
--- Execute ambas e registre os bytes varridos no saidas.md.
-SELECT COUNT(*) AS quantidade_secoes
+-- Q3: quais áreas têm mais seções vigentes para manter?
+SELECT d.area_responsavel, COUNT(*) AS secoes_vigentes
+FROM ht_datalake.documentos AS d
+JOIN ht_datalake.chunks AS c ON d.doc_id = c.doc_id
+WHERE c.status = 'vigente' AND d.status = 'vigente'
+GROUP BY d.area_responsavel
+ORDER BY secoes_vigentes DESC, d.area_responsavel;
+
+-- Medição separada. Desative a reutilização e registre DataScannedInBytes e ID.
+SELECT SUM(length(texto)) AS caracteres
 FROM ht_datalake.chunks;
 
-SELECT COUNT(*) AS quantidade_secoes_vigentes
+SELECT SUM(length(texto)) AS caracteres
 FROM ht_datalake.chunks
 WHERE status = 'vigente';
-

@@ -1,128 +1,68 @@
-# ARCHITECTURE
+# Arquitetura e contratos
 
-Região: `us-east-1`. Marcadores de origem em `PROJECT_GUIDELINES.md`.
+A divisão em três funções, os nomes físicos e o uso de `refined/` para resultados são decisões deste projeto. As exigências do enunciado estão mapeadas nas [diretrizes](PROJECT_GUIDELINES.md).
 
-## 1. Visão
+## 1. Fluxo
 
-```
-upload -> S3 raw/ --evento--> Lambda ingestão --invocação assíncrona--> Lambda processamento
-                                   |                                          |
-                              CloudWatch Logs                    S3 trusted/ (Parquet)
-                                                                              |
-                                     Glue Catalog --> Athena --> refined/athena-results/
-
-S3 raw/ --> Lambda assistente --> buscar() --> Bedrock --> saída de 5 campos
-```
-
-## 2. Componentes
-
-| Componente | Responsabilidade | Origem |
-|---|---|---|
-| Lambda `ht-ingestao` | Registrar metadados e acionar o processamento | [PDF] e [APROVADO] |
-| Lambda `ht-processamento` | Gerar `documentos` e `chunks` de forma incremental | [APROVADO] |
-| Lambda `ht-assistente` | Receber pergunta e devolver os 5 campos | [APROVADO] |
-| Scripts `src/verificacao` | 4 verificações e reconciliação, sob demanda | [PROPOSTO] |
-| Glue Data Catalog + Athena | Catálogo por DDL, sem crawler, e consultas | [APROVADO] |
-| Scripts `infra/` em Python (boto3) | Criar e remover recursos | [APROVADO] |
-
-**Fora do escopo:** PySpark, Glue ETL, EMR (bloqueado), Bedrock Knowledge Bases, banco vetorial, DynamoDB, Step Functions, SNS, SQS, EventBridge, API Gateway, EC2, NAT Gateway. [PROPOSTO] O volume (13 arquivos) não os justifica.
-
-## 3. Dados no S3 [PROPOSTO, exceto as zonas]
-
-```
-raw/metadados.csv
-raw/corpus/<arquivo>.md
-trusted/documentos/documentos.parquet
-trusted/chunks/status=<valor>/<doc_id>.parquet
-trusted/_controle/<doc_id>.json
-refined/athena-results/
+```text
+S3 raw/ -> ht-ingestao -> ht-processamento -> trusted/ (Parquet)
+                |               |                |
+                +-- CloudWatch -+         Glue Catalog -> Athena -> refined/
+S3 raw/ -> ht-assistente -> buscar() -> ApplyGuardrail
+                                        | intervenção -> entrada ocultada
+                                        | liberada, score < 0,30 -> mensagem padrão
+                                        | liberada, score >= 0,30 -> trecho ou Converse
 ```
 
-- `raw` nunca é alterado por código do projeto.
-- `perguntas_gabarito.csv` não vai para `raw`, pois não é corpus.
-- `refined/athena-results/` guarda os resultados do Athena [APROVADO]. É uma decisão do projeto, não uma definição do PDF.
-- Tipos: `vigencia_inicio` como `date`; demais colunas como `string`.
-- Chave única de `chunks`: (`doc_id`, `secao`).
+## 2. Implantação
 
-## 4. Fluxos
+O empacotador seleciona wheels CPython 3.13 Linux para a arquitetura solicitada e inclui apenas o código de cada função. O runtime fornece Boto3, Botocore e suas dependências. Os ZIPs excluem o corpus e o gabarito. Os mesmos validadores conferem estrutura, CRC, imports locais, dependências nativas e limite extraído de 250 MiB na geração e antes de implantar.
+
+O provisionador confere bucket e papéis, prepara grupos de logs e implanta o processamento antes da ingestão. Compara `CodeSha256` e arquitetura para decidir se deve atualizar o código. A configuração é comparada à parte. Aguarda a conclusão de cada operação. Acima de 50 MiB, confere o checksum do objeto ou grava com condição de ausência, usando a versão retornada quando disponível. A chave fica em `artefatos/<função>/<sha256>.zip`. O gatilho de ingestão cobre apenas `raw/`.
+
+Alterações de código e configuração são operações distintas. Execute uma implantação por vez, fora da carga. Em falha parcial, confira tags, configuração e estado de cada recurso antes de repetir. Não há rollback automático. Um bucket incompleto exige revisão manual. As funções usam $LATEST, sem aliases.
+
+## 3. Dados
+
+| Chave S3 | Conteúdo |
+|---|---|
+| `raw/metadados.csv` | Catálogo UTF-8 com as sete colunas fornecidas |
+| `raw/corpus/<arquivo>.md` | Markdown original |
+| `trusted/documentos/documentos.parquet` | Colunas do CSV na ordem original, vigência como date32 e demais como string |
+| `trusted/chunks/status=<valor>/<doc_id>.parquet` | doc_id, secao, texto como string. O catálogo acrescenta status da partição |
+| `trusted/_controle/<doc_id>.json` | Assinatura da origem e ETag do resultado |
+| `refined/athena-results/` | Resultados de consulta, elegíveis para expiração após 14 dias |
+
+## 4. Operação
 
 ### 4.1 Ingestão
-- Evento `s3:ObjectCreated:*` filtrado pelo prefixo `raw/`, com destino único `ht-ingestao`.
-- Ela registra em JSON: nome, tamanho, data e hora, ETag, lidos do evento.
-- Depois invoca `ht-processamento` de forma assíncrona, repassando bucket e chave.
-- Não grava no S3.
 
-### 4.2 Processamento incremental e idempotente
-1. Documento recebido: se o `metadados.csv` ainda não existe ou não o lista, registrar "aguardando metadados" e encerrar.
-2. `metadados.csv` recebido: regravar `documentos` e avaliar todos os documentos já presentes em `raw/corpus/`.
-3. Assinatura de cada documento: ETag + `status` + `PIPELINE_VERSION` de `infra/config.py`; incrementar a versão quando mudar a transformação. Igual à gravada em `_controle`: registrar "ignorado", sem ler o documento.
-4. Novo ou alterado: gravar em chave determinística (sobrescreve) e apagar arquivos do mesmo `doc_id` em outras partições.
-5. Gravar o controle por último, após sucesso. Há um arquivo de controle por documento, para evitar disputa entre execuções simultâneas; não há controle global do CSV, pois a ingestão precisa avaliar os documentos presentes no bucket.
-6. Não gravar em `raw/`. Falhas são registradas e propagadas para as novas tentativas da invocação assíncrona.
+O evento `s3:ObjectCreated:*` contém nome, tamanho, data/hora e ETag. A ingestão valida o lote inteiro, registra esses dados e repassa bucket e chave. HTTP 202 confirma aceitação assíncrona. Confira também o término do processamento nos logs.
 
-Depois da carga, as tabelas e partições são registradas por DDL (`CREATE EXTERNAL TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD IF NOT EXISTS PARTITION`), executado a partir de `sql/`.
+### 4.2 Processamento
 
-Prova de R05: reenviar um arquivo e mostrar o log "ignorado" e as contagens inalteradas.
+Eventos atrasados leem a versão corrente. Um documento sem CSV ou sem linha correspondente fica aguardando. A chegada do CSV regrava a tabela de documentos e avalia todos os arquivos disponíveis. O reenvio de um Markdown verifica apenas o documento correspondente.
 
-### 4.3 Consultas
-- Três consultas em `sql/`, ao menos uma com junção por `doc_id`.
-- Mesma consulta com e sem `WHERE status = ...`; registrar bytes varridos.
-- Justificativa da partição: o uso principal filtra documentos vigentes.
-- Declarar que, neste volume, a cobrança mínima por consulta torna a economia apenas demonstrativa.
+A assinatura combina ETag, status e `PIPELINE_VERSION`. Para ignorar o documento, a listagem de chunks também deve confirmar a chave exata, o ETag gravado e a ausência de outra partição para o mesmo ID. Os controles antigos sem ETag de destino são atualizados no reprocessamento. A listagem evita conceder leitura de chunks. Listar antes de ler CSV e controle permite separar ausência de erro de acesso mesmo com IAM restrito por prefixo.
 
-### 4.4 Qualidade e reconciliação
-- Verificações: contagem, nulos, duplicidade e schema.
-- A contagem de origem é calculada a partir de `raw`, de forma independente do parser do pipeline quando possível.
-- Esperado [PDF]: 12 documentos e 46 seções. Cada diferença recebe explicação escrita.
-- Falha: registrar, tratar no pipeline (nunca editando `raw`) e executar de novo.
-- Não inserir dados além dos insumos [APROVADO].
+O processamento confere os ETags da origem durante a transformação, grava o Parquet, remove apenas a chave antiga conhecida e confirma o controle por último. Erros são propagados. Eventos duplicados podem repetir trabalho. O S3 não fornece transação entre os objetos. Após alterações simultâneas, aguarde as tentativas, reenvie o CSV se necessário e reconcilie. Uma mudança na transformação exige incrementar a versão, reempacotar, implantar e reenviar o CSV. Remoções da origem ficam para revisão manual.
+
+### 4.3 Catálogo
+
+Execute cada instrução separadamente no Athena na ordem numérica de `sql/`, após substituir `{{BUCKET_NAME}}`. Confira as localizações existentes antes de usar `IF NOT EXISTS`. Registre ambas as partições antes dos SELECTs. A consulta mais frequente usa apenas vigentes.
+
+Para medir a leitura da coluna texto, desative a reutilização de resultados e rode os dois últimos SELECTs no mesmo workgroup e conjunto de dados. Registre ID e `QueryExecution.Statistics.DataScannedInBytes` de cada execução. Calcule a diferença e explique o resultado inclusive se for zero. A soma dos caracteres é o resultado SQL. O volume varrido e a cobrança mínima são medidas distintas.
+
+### 4.4 Qualidade
+
+Após a carga, o verificador lista os objetos atuais, valida os inventários e emite JSON para contagem, nulos, duplicidade e schema. Compara as sete colunas, as chaves e partições e o conteúdo de cada seção com uma leitura independente dos intervalos entre títulos Markdown. A contagem usa os arquivos e seções de raw como referência e compara a distribuição por status das duas zonas. A opção `--corpus-original` exige também os IDs e as contagens por status do desafio. Código de saída diferente de zero sinaliza falha. Guarde o diagnóstico, corrija a transformação ou reprocesse a origem e execute novamente.
 
 ### 4.5 Assistente
-- Entrada: `{"pergunta": "...", "modo": "extrativo" | "gerado"}`.
-- Invocação pelo AWS CLI (`aws lambda invoke`); a resposta é texto copiado para `saidas.md` [PROPOSTO]. Não é necessária captura de tela.
-- Lê `raw/corpus/` e `raw/metadados.csv` para `/tmp`; reutiliza o índice TF-IDF e o recarrega se os ETags mudarem.
-- `buscar()` é copiada sem alteração. Somente `responder()` muda.
-- Abaixo do threshold: mensagem padrão, sem chamar o modelo.
-- Modelo inicial escolhido: Nova Lite (`amazon.nova-lite-v1:0`), API Converse, temperatura 0. A janela de 300 mil tokens é capacidade máxima; o prompt contém somente a pergunta e um chunk recuperado, tratado como dado e não como instrução.
-- Limites locais propostos: pergunta de até 1.000 caracteres e saída de até 256 tokens. Validar o custo e a autorização da turma antes de habilitar a política IAM do Bedrock.
-- Registrar no log tokens de entrada e saída e latência.
-- Se o modelo declarar contexto insuficiente acima do threshold: não criar regra nova sem aprovação.
-- Guardrail (R19): só depois de R01 a R18 e com orçamento disponível.
 
-## 5. Empacotamento local das Lambdas
+Entrada de exemplo `{"pergunta":"Como solicitar férias?","modo":"extrativo"}`. Cada execução confere o CSV e lista ETags. O índice é reutilizado por bucket e assinatura. Ao reconstruir, o handler lê o CSV uma vez, confere ETags e mantém os dados em memória. O parser de metadados é compartilhado. A preparação de texto da busca preserva espaços, ordem e títulos do notebook. A transformação para Parquet preserva quebras de linha e trata blocos de código.
 
-Gerar os pacotes sem acessar a AWS:
+O índice inclui o histórico para preservar TF-IDF. Apenas vigentes participam do ranking. Após a busca local, antes de liberar o trecho ou chamar o Nova, a Lambda configurada com `GUARDRAIL=ID:VERSAO` chama ApplyGuardrail com INPUT. A entrada original e sua forma normalizada compartilham um bloco de texto. Uma intervenção oculta a entrada e preserva o score da busca. Se o serviço falhar, a execução termina em erro. Sem essa variável, a proteção fica desligada.
 
-```powershell
-python -m infra.empacotar_lambdas --architecture x86_64
-```
+Para entradas liberadas, a decisão usa o score completo antes do arredondamento. Abaixo de 0,30 ambos os modos retornam a mensagem padrão. No modo gerado, o modelo recebe instruções de fundamentação, pergunta e trecho vencedor. A aplicação rejeita respostas sem texto, truncadas, bloqueadas ou com métricas inválidas. O erro pode representar consumo e deve ser verificado nos logs.
 
-O empacotador usa `x86_64` por padrão; `arm64` também pode ser informado. Ele seleciona wheels Linux para CPython 3.13 e a arquitetura escolhida. O ZIP de `ht-processamento` inclui PyArrow; o de `ht-assistente` inclui NumPy, pandas, SciPy e scikit-learn; o de `ht-ingestao` não inclui essas dependências. `boto3` e `botocore` são fornecidos pelo runtime Lambda.
-
-Os artefatos são gravados em `dist/lambda/`. O corpus (`.md` e `metadados.csv`) continua no S3 sob `raw/` e não é incluído nos ZIPs. O empacotador valida conteúdo, handler, imports locais, corrupção e tamanho; acima de 50 MiB compactados, indica implantação via S3, e acima de 250 MiB descompactados falha. Essa validação local não substitui execução no runtime real do Lambda.
-
-Na validação local de 28/12/2026, o ZIP de `ht-assistente` ficou com 59,48 MiB compactados e 195,78 MiB descompactados. O provisionador atual não faz upload de código para S3; essa integração permanece pendente e não foi executada.
-
-## 6. Preparação do provisionamento das Lambdas
-
-Validar localmente os ZIPs e a configuração proposta sem consultar a AWS:
-
-```powershell
-python -m infra.implantar_lambdas
-```
-
-O comando acima não faz chamadas AWS. A aplicação futura exige `--aplicar` e `--retencao-logs-dias <valor-aprovado>`; o segundo parâmetro não tem padrão enquanto a retenção proposta não for aprovada. O provisionador reutiliza os papéis IAM existentes, cria os grupos de logs antes das funções e configura o gatilho S3 `ObjectCreated:*` somente para `raw/`, preservando notificações não conflitantes já existentes.
-
-Não executar a aplicação AWS sem revisão prévia de custo e autorização explícita. Os testes usam mocks/stubs e não comprovam IAM efetivo, notificação S3 ou execução do runtime Lambda.
-
-## 7. Validação local de qualidade
-
-`src/verificacao/qualidade.py` valida contagem, nulos, duplicidade e schema a
-partir dos Parquets, sem cliente AWS. `src/verificacao/reconciliar.py` compara
-metadados e arquivos Markdown de origem com os Parquets; a contagem de seções
-usa apenas os cabeçalhos `##` e não chama o parser de produção. Ambos emitem
-resultados JSON para copiar como evidência após a execução real.
-
-Os testes locais exercitam esses módulos com os 12 documentos e 46 seções do
-corpus. Eles não substituem a execução de Athena, a medição de bytes varridos
-nem a reconciliação dos objetos efetivamente gravados no S3.
+O avaliador alterna a ordem dos modos por pergunta. Em AWS, mede a invocação síncrona inteira pelo cliente e lê os eventos JSON no final do log retornado por Invoke. Use o formato de logs padrão de texto. Se faltar telemetria, investigue os logs antes de repetir. Compare separadamente reconstruções do índice e inicializações a frio, conferindo Init Duration no REPORT. A simulação mede apenas o caminho local com índice pronto e modelo fictício.

@@ -84,7 +84,7 @@ class FakeS3:
         self.put_calls.append(
             {"Bucket": Bucket, "Key": Key, "Body": Body, "ContentType": ContentType}
         )
-        return {}
+        return {"ETag": self._etag(Body)}
 
     def delete_object(self, Bucket, Key):
         self.delete_calls.append(Key)
@@ -97,7 +97,7 @@ class FakeS3:
 
     def list_objects_v2(self, Bucket, Prefix):
         keys = sorted(key for key in self.objetos if key.startswith(Prefix))
-        return {"Contents": [{"Key": key} for key in keys]}
+        return {"Contents": [{"Key": key, "ETag": self._etag(self.objetos[key])} for key in keys]}
 
 
 def _csv_bytes(status="vigente"):
@@ -256,6 +256,7 @@ def test_evento_metadados_grava_documentos_chunks_e_controle_por_documento():
         "etag": s3._etag(DOCUMENTO.encode("utf-8")),
         "status": "vigente",
         "pipeline_version": PIPELINE_VERSION,
+        "etag_parquet": s3._etag(s3.objetos[chave_chunks]),
     }
     assert "trusted/_controle/metadados.json" not in s3.objetos
     tabela_chunks = pq.read_table(pa.BufferReader(s3.objetos[chave_chunks]))
@@ -306,7 +307,8 @@ def test_documento_antes_dos_metadados_fica_aguardando(capsys):
     )
 
     assert resultado == {"status": "aguardando_metadados"}
-    assert s3.get_calls == [METADADOS_KEY]
+    assert s3.get_calls == []
+    assert s3.put_calls == []
     assert "aguardando_metadados" in capsys.readouterr().out
 
 
@@ -382,3 +384,75 @@ def test_parquet_chunks_exige_um_doc_id_e_um_status():
     assert pq.read_table(
         pa.BufferReader(gerar_parquet_documentos(metadados))
     ).num_rows == 1
+
+
+def test_csv_primeiro_eventos_duplicados_conteudo_versao_e_destino(monkeypatch):
+    s3 = _s3_com_insumos()
+    chave = "raw/corpus/POL-001_teste.md"
+    destino = "trusted/chunks/status=vigente/POL-001.parquet"
+    documento = s3.objetos.pop(chave)
+    csv = {"bucket": BUCKET, "key": METADADOS_KEY}
+    assert processar_evento_s3(csv, s3, BUCKET)["aguardando"] == 1
+
+    def enviar():
+        return processar_evento_s3({"bucket": BUCKET, "key": chave}, s3, BUCKET)["status"]
+
+    s3.objetos[chave] = documento
+    assert enviar() == "processado"
+    antes = s3.objetos[destino]
+    assert enviar() == "ignorado"
+    s3.objetos[chave] += b"Outra linha."
+    assert enviar() == "processado"
+    assert s3.objetos[destino] != antes
+    depois = s3.objetos[destino]
+    s3.objetos[destino] = antes
+    assert enviar() == "processado"
+    assert s3.objetos[destino] == depois
+    monkeypatch.setattr("src.processamento.handler.PIPELINE_VERSION", "nova")
+    assert enviar() == "processado"
+    assert enviar() == "ignorado"
+    assert all(c["Key"].startswith("trusted/") for c in s3.put_calls)
+
+
+def test_falha_na_migracao_de_particao_nao_confirma_controle(monkeypatch):
+    s3 = _s3_com_insumos()
+    evento = {"bucket": BUCKET, "key": METADADOS_KEY}
+    processar_evento_s3(evento, s3, BUCKET)
+    controle = "trusted/_controle/POL-001.json"
+    anterior = s3.objetos[controle]
+    s3.objetos[METADADOS_KEY] = _csv_bytes("revogada")
+    with monkeypatch.context() as m:
+        m.setattr(s3, "delete_object", Mock(side_effect=RuntimeError("falha simulada")))
+        with pytest.raises(RuntimeError, match="falha simulada"):
+            processar_evento_s3(evento, s3, BUCKET)
+    assert s3.objetos[controle] == anterior
+    assert processar_evento_s3(evento, s3, BUCKET)["processado"] == 1
+    assert "trusted/chunks/status=vigente/POL-001.parquet" not in s3.objetos
+    assert json.loads(s3.objetos[controle])["status"] == "revogada"
+
+
+def test_mudanca_concorrente_csv_interrompe_e_evento_atrasado_le_estado_atual(monkeypatch):
+    s3 = _s3_com_insumos()
+    evento = {"bucket": BUCKET, "key": "raw/corpus/POL-001_teste.md"}
+    gravar = s3.put_object
+
+    def trocar_status(**kwargs):
+        s3.objetos[METADADOS_KEY] = _csv_bytes("revogada")
+        return gravar(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", trocar_status)
+    with pytest.raises(RuntimeError, match="mudou durante"):
+        processar_evento_s3(evento, s3, BUCKET)
+    assert "trusted/_controle/POL-001.json" not in s3.objetos
+    assert processar_evento_s3(evento, s3, BUCKET)["status"] == "processado"
+    assert "trusted/chunks/status=revogada/POL-001.parquet" in s3.objetos
+    assert "trusted/chunks/status=vigente/POL-001.parquet" not in s3.objetos
+
+
+def test_acesso_negado_nao_e_interpretado_como_metadados_ausentes(monkeypatch):
+    s3 = _s3_com_insumos()
+    erro = ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+    monkeypatch.setattr(s3, "get_object", Mock(side_effect=erro))
+    with pytest.raises(ClientError):
+        processar_evento_s3({"bucket": BUCKET, "key": "raw/corpus/POL-001_teste.md"}, s3, BUCKET)
+    assert not s3.put_calls

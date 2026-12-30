@@ -1,89 +1,67 @@
-# AWS_GOVERNANCE
+# Governança AWS
 
-## 1. Custo (limite: US$ 5/mês [PDF])
+## 1. Limites
 
-- Somente serviços sob demanda listados em `ARCHITECTURE.md`.
-- Sem crawler: tabelas por DDL [APROVADO].
-- Processar apenas o que mudou (ARCH 4.2).
-- Alerta no AWS Budgets em 50%, 80% e 100% de US$ 5, se permitido [APROVADO]. O alerta avisa com atraso e não bloqueia gastos.
-- Workgroup Athena `ht-wg` com limite de 10 MB por consulta [PROPOSTO].
-- Ciclo de vida: expirar `refined/athena-results/` em 14 dias [APROVADO].
-- Retenção de logs: 14 dias [PROPOSTO]; a aplicação de `infra/implantar_lambdas.py` exige que o aluno informe explicitamente os dias e não assume 14 dias por padrão.
-- Lambdas: ingestão 128 MB e 30 s; processamento 512 MB e 60 s; assistente 512 MB e 60 s [PROPOSTO, ajustar por medição].
-- Bedrock: Nova Lite somente on-demand, sem Provisioned Throughput; custo por token varia conforme entrada e saída.
-- Assistente: limites propostos de 1.000 caracteres por pergunta e 256 tokens de saída; usar somente um chunk recuperado.
-- Conferir o gasto no console a cada sessão de trabalho [PDF].
-- Riscos de custo: Bedrock em laço, recursão de Lambda, recursos esquecidos.
-- Decisão que aumente muito o custo exige comparação de alternativas antes.
+Use somente a conta individual da turma, o perfil temporário e `us-east-1`. O guia geral v7 menciona US$ 10 para a conta. O desafio v4 limita este trabalho a **US$ 5 por mês**. Confira o gasto no início e no fim de cada sessão. Custos podem aparecer com atraso. Alertas em 50%, 80% e 100% dependem de permissão e não interrompem o consumo. Confira o [cenário mensal](../README.md#custo-mensal) na Pricing Calculator.
 
-### 1.1 Estimativa local preliminar
-
-Estimativa por unidades públicas consultadas em 28/12/2026, `us-east-1`; não é
-exportação da AWS Pricing Calculator nem uma garantia de limite. Premissas e
-contas reproduzíveis estão no `README.md`. O cenário considera 13 uploads, 13
-invocações de cada Lambda até o timeout configurado, 10 MiB de logs e quatro
-consultas Athena limitadas a 10 MB cada. Bedrock usa 10 chamadas, cada uma
-hipoteticamente consumindo a janela inteira de 300 mil tokens de entrada e a
-saída local proposta de 256 tokens; a arquitetura real envia só um chunk.
-
-Estimativa combinada: aproximadamente US$ 0,193 para esse cenário, antes de
-créditos, impostos, retries, workloads alheios ao projeto e tráfego adicional.
-O alerta de AWS Budgets é atrasado e não interrompe consumo; sem limitar a
-quantidade de invocações, não há teto rígido de US$ 5.
-
-Referências oficiais: [S3](https://aws.amazon.com/s3/pricing/),
-[Lambda](https://aws.amazon.com/lambda/pricing/),
-[CloudWatch](https://aws.amazon.com/cloudwatch/pricing/),
-[Athena](https://aws.amazon.com/athena/pricing/),
-[Glue](https://aws.amazon.com/glue/pricing/),
-[Bedrock](https://aws.amazon.com/bedrock/pricing/) e
-[cartão do Nova Lite](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-lite.html).
-Os valores devem ser atualizados na Pricing Calculator antes de qualquer aplicação AWS.
+Ajuste memória e timeout em `infra/config.py` com base em duração e memória máxima dos logs. A retenção é explícita na implantação. Considere limite de 10 MB por consulta em workgroup próprio se autorizado. Interrompa a execução se houver repetição de erros, notificações recursivas ou aumento inesperado do consumo.
 
 ## 2. IAM
 
-`AlunoAdmin` é usado apenas pela pessoa que implanta. **Nenhum componente recebe permissão administrativa.**
+Os [templates](../infra/politicas/) confiam somente em `lambda.amazonaws.com`. As três funções têm `logs:CreateLogStream` para abrir fluxos e `logs:PutLogEvents` para registrar eventos no grupo da própria função. O provisionador cria os grupos e define retenção.
 
-| Papel | Permissão | Recurso | Motivo |
-|---|---|---|---|
-| `ht-ingestao-role` | `logs:CreateLogStream`, `logs:PutLogEvents` | Log group da função | Registrar metadados |
-| `ht-ingestao-role` | `lambda:InvokeFunction` | ARN de `ht-processamento` | Acionar o processamento |
-| `ht-processamento-role` | As mesmas de log | Log group da função | Registrar execução |
-| `ht-processamento-role` | `s3:GetObject` | `raw/*`, `trusted/_controle/*` | Ler origem e controle |
-| `ht-processamento-role` | `s3:ListBucket` (prefixos `raw/`, `trusted/`) | Bucket | Listar arquivos e partições |
-| `ht-processamento-role` | `s3:PutObject` | `trusted/*` | Gravar Parquet e controle |
-| `ht-processamento-role` | `s3:DeleteObject` | `trusted/chunks/*` | Remover partição antiga |
-| `ht-assistente-role` | As mesmas de log | Log group da função | Registrar execução |
-| `ht-assistente-role` | `s3:GetObject` | `raw/corpus/*`, `raw/metadados.csv` | Ler o corpus |
-| `ht-assistente-role` | `s3:ListBucket` (condição de prefixo `raw/`) | Bucket | Listar documentos e ETags |
-| `ht-assistente-role` | `bedrock:InvokeModel` | ARN do modelo escolhido (e do perfil de inferência, se usado) | Gerar resposta |
+| Papel | Ação | Escopo e motivo |
+|---|---|---|
+| ht-ingestao-role | lambda:InvokeFunction | Acionar exclusivamente ht-processamento. Os metadados vêm do evento |
+| ht-processamento-role | s3:GetObject | Ler e consultar ETags de raw/corpus/*.md, raw/metadados.csv e trusted/_controle/*.json |
+| ht-processamento-role | s3:ListBucket | Listar raw/corpus/, conferir raw/metadados.csv, trusted/_controle/*.json e localizar resultados com prefixo trusted/chunks/status= |
+| ht-processamento-role | s3:PutObject | Atualizar somente documentos/documentos.parquet, controles JSON e Parquets nas duas partições de trusted |
+| ht-processamento-role | s3:DeleteObject | Retirar o Parquet da partição antiga entre vigente e revogada |
+| ht-assistente-role | s3:GetObject | Ler raw/metadados.csv e raw/corpus/*.md para montar o índice |
+| ht-assistente-role | s3:ListBucket | Listar somente raw/corpus/ para verificar os ETags |
+| ht-assistente-role | bedrock:InvokeModel | Opcional, somente para Converse no ARN regional explicitamente autorizado |
+| ht-assistente-role | bedrock:ApplyGuardrail | Somente no ARN de ht-assistente-guardrail da conta em us-east-1. Verifica a entrada nos dois modos. |
 
-- Trust policy: somente `lambda.amazonaws.com`.
-- Permissão de invocação pelo S3 restrita ao ARN do bucket e à conta.
-- Log groups são criados por `infra/`, por isso os papéis não têm `logs:CreateLogGroup`.
-- Sem `Action: "*"`, sem `Resource: "*"`, sem políticas gerenciadas amplas. Exceção inevitável exige motivo, risco e alternativas.
-- Revisar esta tabela a cada novo componente.
+Os ARNs de S3 e as condições de listagem usam o bucket da conta. A política da função restringe a invocação pelo S3 ao ARN do bucket e à conta. O operador controla os ZIPs e a execução sob demanda das verificações. Nenhuma Lambda pode escrever em raw ou administrar infraestrutura.
 
 ## 3. Segurança
 
-- Teste negado: invocar `ht-ingestao` com `{"teste_acesso_negado": true}`; ela tenta listar o bucket e registra o `AccessDenied` [PROPOSTO].
-- Bucket com bloqueio de acesso público, SSE-S3 e política que nega acesso sem TLS.
-- Somente credenciais temporárias (portal ou CloudShell). Não criar usuários IAM nem chaves permanentes.
-- Sem segredos no projeto; não há necessidade de Secrets Manager.
-- Não registrar credenciais nos logs.
-- Nunca enviar o corpus completo por causa da janela máxima do modelo; usar apenas o chunk selecionado e limitar a saída.
-- Auditoria: CloudTrail da organização, sem alterá-lo.
+O script consulta HeadBucket com ExpectedBucketOwner antes de criar. Só um 404 de ausência permite criação. Na reutilização, exige região, tags Name e Project=horizontetech, bloqueio público completo, propriedade do bucket sem ACLs, SSE-S3, política TLS e ciclo de vida esperados. Configuração ausente ou diferente interrompe a execução. Revise manualmente até diferenças equivalentes de representação. Não execute dois provisionamentos simultâneos, pois a verificação e a criação são chamadas distintas.
+
+### Teste de acesso negado da Parte 0
+
+Somente após autorização, crie uma função temporária sem gatilho, com tags próprias do projeto e o **mesmo ARN de ht-ingestao-role**. Compare o campo Role das duas funções e configure BUCKET com o nome do bucket validado. Não acrescente permissões. A função de teste pode devolver o resultado ao invocador mesmo sem permissão de logs no grupo temporário.
+
+```python
+import os
+import boto3
+from botocore.exceptions import ClientError
+
+def handler(event, context):
+    try:
+        boto3.client("s3").list_objects_v2(Bucket=os.environ["BUCKET"], MaxKeys=1)
+    except ClientError as erro:
+        if erro.response["Error"]["Code"] != "AccessDenied":
+            raise
+        return {"acao": "s3:ListBucket", "erro": erro.response["Error"]["Code"],
+                "http": erro.response["ResponseMetadata"]["HTTPStatusCode"]}
+    raise RuntimeError("Listagem permitida. Revise o papel e a política do bucket.")
+```
+
+Invoque a função temporária uma vez de modo síncrono. Registre ação, recurso, papel, retorno real e horário. Diferencie uma falha de execução de uma negativa S3. Confira políticas da conta antes de atribuir a causa. Remova a função temporária e qualquer grupo criado exclusivamente para ela. O handler de ingestão espera Records de S3 e permanece sem diagnóstico de produção.
 
 ## 4. Logs e limpeza
 
-- Logs: `/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e `/aws/lambda/ht-assistente`. As verificações registram no terminal; copiar para `saidas.md`.
-- Antes de limpar, salvar todas as evidências em texto.
-- `infra/remover.py` lista o que vai apagar e exige confirmação: evento, Lambdas, papéis, log groups, workgroup, tabelas e banco do Glue, objetos, bucket e budget.
+Grupos previstos em `/aws/lambda/ht-ingestao`, `/aws/lambda/ht-processamento` e `/aws/lambda/ht-assistente`. As verificações emitem JSON no terminal. Preserve as evidências em texto sem credenciais.
+
+A limpeza é manual porque o bucket pode preexistir e o catálogo, alertas e workgroup podem estar compartilhados. `python -m infra.remover` imprime somente um inventário previsto. Para cada entrada, confira a conta, região, ARN, tags, dependências e registro de criação. Marque explicitamente “confirmo remover <ARN ou chave>” no inventário de trabalho antes de executar a ação no console. Sem prova de propriedade exclusiva, preserve o recurso.
+
+1. Suspenda cargas, remova apenas a notificação criada pelo projeto e a respectiva permissão. Aguarde invocações e tentativas pendentes.
+2. Preserve logs necessários. Remova funções do projeto, grupos exclusivos, políticas inline e papéis sem outros consumidores.
+3. Retire partições, tabelas e banco exclusivo, workgroup próprio e eventual alerta criado pelo projeto.
+4. Revise objetos e versões individualmente, incluindo resultados e artefatos. Preserve os originais locais. Remova o bucket apenas se criado para este projeto e vazio.
+5. Após a retirada da Lambda, confira a propriedade de ht-assistente-guardrail e das versões antes de removê-las. Confira o inventário restante e o custo. Registre em saidas.md as remoções reais e as justificativas de retenção.
 
 ## 5. Regras da conta
 
-- Bloqueados, entre outros: Redshift, EMR, EKS, ELB, CloudFront, Route 53, Amazon Q.
-- Não contratar Savings Plans, reservas, produtos do Marketplace, domínios, suporte ou aumento de cota.
-- Não tocar em recursos `aws-controltower-*`, `AWSControlTower`, `AWSReservedSSO_*`, `stacksets-exec-*`, CloudTrail e Config, nem usar esses nomes.
-- EC2 não é usado neste projeto.
-- "Acesso negado" pode vir de regra da organização: registrar a mensagem e avisar o Scrum Master no mesmo dia.
+Use o portal da turma com MFA. Não crie usuários, chaves permanentes, compromissos de compra, produtos de Marketplace ou pedidos de aumento de cota. Não altere CloudTrail, Config, Control Tower, perfis reservados ou recursos da organização. Respeite serviços bloqueados, incluindo Redshift, EMR, EKS, ELB, CloudFront, Route 53 e Amazon Q. Em falha de acesso, registre o erro sem segredos e avise o Scrum Master no mesmo dia.

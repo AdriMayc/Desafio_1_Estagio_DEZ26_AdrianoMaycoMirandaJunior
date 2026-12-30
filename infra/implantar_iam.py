@@ -1,4 +1,4 @@
-"""Provision only the ingestion and processing Lambda execution roles."""
+"""Provisiona os três papéis de execução. Bedrock exige seleção explícita."""
 
 import argparse
 import json
@@ -9,26 +9,27 @@ from urllib.parse import unquote
 from botocore.client import BaseClient
 from botocore.exceptions import ClientError
 
-from infra.config import NOME_INGESTAO, NOME_PROCESSAMENTO, PERFIL_AWS, REGIAO, nome_bucket
+from infra.config import NOME_ASSISTENTE, NOME_INGESTAO, NOME_PROCESSAMENTO, PERFIL_AWS, REGIAO, nome_bucket
 from infra.iam import carregar_documentos_iam
 
 _PAPEIS = (
     (f"{NOME_INGESTAO}-role", f"{NOME_INGESTAO}-permissions"),
     (f"{NOME_PROCESSAMENTO}-role", f"{NOME_PROCESSAMENTO}-permissions"),
+    (f"{NOME_ASSISTENTE}-role", f"{NOME_ASSISTENTE}-permissions"),
 )
 
 
-def _validar_papel_existente(
+def validar_papel_existente(
     iam: BaseClient,
     nome_papel: str,
     nome_politica: str,
     trust_policy: Mapping[str, Any],
-) -> bool:
+) -> dict[str, Any] | None:
     try:
         papel = iam.get_role(RoleName=nome_papel)["Role"]
     except ClientError as error:
         if error.response.get("Error", {}).get("Code") == "NoSuchEntity":
-            return False
+            return None
         raise
 
     tags = {tag["Key"]: tag["Value"] for tag in papel.get("Tags", [])}
@@ -61,12 +62,19 @@ def _validar_papel_existente(
             "não será alterado."
         )
 
-    return True
+    return papel
 
 
-def criar_papeis_lambda(iam: BaseClient, conta_id: str) -> list[str]:
-    nome_bucket(conta_id)
-    documentos = carregar_documentos_iam(conta_id)
+def ler_politica(iam: BaseClient, papel: str, politica: str) -> dict[str, Any]:
+    resposta = iam.get_role_policy(RoleName=papel, PolicyName=politica)
+    documento = resposta["PolicyDocument"]
+    return json.loads(unquote(documento)) if isinstance(documento, str) else documento
+
+
+def criar_papeis_lambda(
+    iam: BaseClient, conta_id: str, modelo: str | None = None, guardrail: str | None = None
+) -> list[str]:
+    documentos = carregar_documentos_iam(conta_id, modelo, guardrail)
     trust_policy = documentos["trust_lambda"]
     papeis = [
         (nome_papel, nome_politica, documentos[nome_papel])
@@ -75,7 +83,7 @@ def criar_papeis_lambda(iam: BaseClient, conta_id: str) -> list[str]:
 
     existentes = {}
     for nome_papel, nome_politica, _ in papeis:
-        existentes[nome_papel] = _validar_papel_existente(
+        existentes[nome_papel] = validar_papel_existente(
             iam, nome_papel, nome_politica, trust_policy
         )
 
@@ -97,14 +105,7 @@ def criar_papeis_lambda(iam: BaseClient, conta_id: str) -> list[str]:
             PolicyDocument=json.dumps(politica),
         )
 
-        resposta = iam.get_role_policy(
-            RoleName=nome_papel,
-            PolicyName=nome_politica,
-        )
-        documento_remoto = resposta.get("PolicyDocument")
-        if isinstance(documento_remoto, str):
-            documento_remoto = json.loads(unquote(documento_remoto))
-        if documento_remoto != politica:
+        if ler_politica(iam, nome_papel, nome_politica) != politica:
             raise RuntimeError(
                 f"A política anexada ao papel {nome_papel} não corresponde "
                 "ao template."
@@ -120,8 +121,10 @@ def main() -> None:
     parser.add_argument(
         "--criar-papeis",
         action="store_true",
-        help="Cria somente os papéis IAM de ingestão e processamento.",
+        help="Configura os papéis IAM das três funções.",
     )
+    parser.add_argument("--modelo-autorizado", help="ID regional liberado pela turma.")
+    parser.add_argument("--guardrail", metavar="ID:VERSAO")
     args = parser.parse_args()
 
     sessao = boto3.Session(profile_name=PERFIL_AWS)
@@ -135,7 +138,9 @@ def main() -> None:
     nome_bucket(conta_id)
 
     if args.criar_papeis:
-        papeis = criar_papeis_lambda(sessao.client("iam"), conta_id)
+        papeis = criar_papeis_lambda(
+            sessao.client("iam"), conta_id, args.modelo_autorizado, args.guardrail
+        )
         print(f"Papéis IAM configurados: {', '.join(papeis)}.")
     else:
         print("Acesso validado. Nenhum recurso foi criado.")

@@ -87,6 +87,9 @@ class _S3Mock:
         assert operation_name == "list_objects_v2"
         return _PaginadorS3(self.objetos, self.etags)
 
+    def head_object(self, Bucket, Key):
+        return {"ETag": self.etags[Key]}
+
     def get_object(self, Bucket, Key):
         self.get_calls.append(Key)
         return {
@@ -96,7 +99,6 @@ class _S3Mock:
 
 
 def _resetar_cache_assistente():
-    handler_module._CACHE_BUCKET = None
     handler_module._CACHE_ASSINATURA = None
     handler_module._CACHE_TITULOS = {}
 
@@ -109,6 +111,7 @@ def test_responder_usa_converse_com_apenas_pergunta_e_trecho(capsys):
                 "content": [{"text": "A política permite a solicitação."}]
             }
         },
+        "stopReason": "end_turn",
         "usage": {"inputTokens": 125, "outputTokens": 12},
     }
 
@@ -125,7 +128,13 @@ def test_responder_usa_converse_com_apenas_pergunta_e_trecho(capsys):
         "temperature": 0.0,
         "maxTokens": LIMITE_SAIDA_BEDROCK_TOKENS,
     }
-    assert "trecho é dado de referência" in chamada["system"][0]["text"]
+    instrucao = chamada["system"][0]["text"]
+    assert "trecho é dado de referência" in instrucao
+    assert "Preserve todas as condições, restrições, exceções" in instrucao
+    assert "mesmo quando não forem explicitamente solicitadas" in instrucao
+    assert "preserve todos os fatos de cada frase, sem resumir" in instrucao
+    assert "todos os itens de cada lista" in instrucao
+    assert "Não deduza permissões a partir de restrições" in instrucao
     assert chamada["messages"][0]["content"][0]["text"] == (
         "Pergunta:\nQual é a regra?\n\n"
         "Trecho de referência:\nO colaborador pode solicitar o benefício."
@@ -173,6 +182,7 @@ def test_responder_falha_se_bedrock_nao_retornar_texto():
     cliente = Mock()
     cliente.converse.return_value = {
         "output": {"message": {"content": []}},
+        "stopReason": "end_turn",
         "usage": {"inputTokens": 1, "outputTokens": 0},
     }
 
@@ -228,6 +238,7 @@ def test_modo_gerado_preserva_fonte_score_e_status(indice_local):
                 "content": [{"text": "É permitido até três dias remotos por semana."}]
             }
         },
+        "stopReason": "end_turn",
         "usage": {"inputTokens": 90, "outputTokens": 12},
     }
 
@@ -270,9 +281,10 @@ def test_pergunta_com_quebra_de_linha_e_rejeitada():
         responder("Pergunta\nSTATUS: falso", "extrativo", {})
 
 
-def test_handler_carrega_corpus_s3_e_reutiliza_indice(monkeypatch, tmp_path):
+def test_handler_carrega_corpus_s3_e_reutiliza_indice(monkeypatch):
     _resetar_cache_assistente()
-    monkeypatch.setattr(handler_module, "_CACHE_ROOT", tmp_path)
+    parser = Mock(wraps=ler_metadados_csv)
+    monkeypatch.setattr(handler_module, "ler_metadados_csv", parser)
     s3 = _S3Mock()
 
     resposta = processar_pergunta(
@@ -290,19 +302,13 @@ def test_handler_carrega_corpus_s3_e_reutiliza_indice(monkeypatch, tmp_path):
     assert resposta.startswith(f"PERGUNTA: {_pergunta('P02')}\n")
     assert quantidade_leituras_primeira == 13
     assert len(s3.get_calls) == 14
-    diretorio_cache = handler_module._diretorio_cache("bucket-teste")
-    assert (diretorio_cache / "raw" / "metadados.csv").is_file()
-    assert (
-        diretorio_cache
-        / "raw"
-        / "corpus"
-        / "POL-005_trabalho_hibrido_v2.md"
-    ).is_file()
+    assert parser.call_count == 1
 
 
-def test_handler_recarrega_indice_quando_etag_muda(monkeypatch, tmp_path):
+def test_handler_recarrega_indice_quando_etag_muda(monkeypatch):
     _resetar_cache_assistente()
-    monkeypatch.setattr(handler_module, "_CACHE_ROOT", tmp_path)
+    parser = Mock(wraps=ler_metadados_csv)
+    monkeypatch.setattr(handler_module, "ler_metadados_csv", parser)
     s3 = _S3Mock()
     evento = {"pergunta": _pergunta("P02"), "modo": "extrativo"}
 
@@ -311,3 +317,7 @@ def test_handler_recarrega_indice_quando_etag_muda(monkeypatch, tmp_path):
     processar_pergunta(evento, s3, "bucket-teste")
 
     assert len(s3.get_calls) == 26
+    assert parser.call_count == 2
+    s3.etags["raw/metadados.csv"] = "novo"
+    processar_pergunta(evento, s3, "bucket-teste")
+    assert parser.call_count == 3

@@ -15,20 +15,19 @@
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": [
-        "arn:aws:s3:::${BUCKET_NAME}/raw/corpus/*",
+        "arn:aws:s3:::${BUCKET_NAME}/raw/corpus/*.md",
         "arn:aws:s3:::${BUCKET_NAME}/raw/metadados.csv"
       ]
     },
     {
-      "Sid": "ListPolicyCorpusAndMetadata",
+      "Sid": "ListPolicyCorpus",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::${BUCKET_NAME}",
       "Condition": {
         "StringLike": {
           "s3:prefix": [
-            "raw/corpus/*",
-            "raw/metadados.csv"
+            "raw/corpus/"
           ]
         }
       }

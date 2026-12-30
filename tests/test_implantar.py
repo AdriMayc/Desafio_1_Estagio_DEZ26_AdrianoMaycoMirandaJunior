@@ -79,6 +79,7 @@ def test_main_nao_consulta_sts_quando_regiao_incorreta(monkeypatch):
 def test_main_cria_bucket_somente_com_flag_explicita(monkeypatch, capsys):
     s3 = Mock()
     s3.meta.region_name = REGIAO
+    s3.head_bucket.side_effect = ClientError({"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadBucket")
 
     class ClienteSTS:
         def get_caller_identity(self):
@@ -107,6 +108,7 @@ def test_main_cria_bucket_somente_com_flag_explicita(monkeypatch, capsys):
 def test_criar_bucket_aplica_controles_de_seguranca_e_expiracao():
     s3 = Mock()
     s3.meta.region_name = REGIAO
+    s3.head_bucket.side_effect = ClientError({"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadBucket")
 
     bucket = criar_bucket(s3, "123456789012")
 
@@ -148,16 +150,6 @@ def test_criar_bucket_aplica_controles_de_seguranca_e_expiracao():
 def test_criar_bucket_reutiliza_bucket_proprio_apenas_com_tags_e_regiao_do_projeto():
     s3 = Mock()
     s3.meta.region_name = REGIAO
-    s3.create_bucket.side_effect = ClientError(
-        {
-            "Error": {
-                "Code": "BucketAlreadyOwnedByYou",
-                "Message": "Already owned",
-            },
-            "ResponseMetadata": {"HTTPStatusCode": 409},
-        },
-        "CreateBucket",
-    )
     s3.get_bucket_location.return_value = {"LocationConstraint": None}
     s3.get_bucket_tagging.return_value = {
         "TagSet": [
@@ -166,25 +158,21 @@ def test_criar_bucket_reutiliza_bucket_proprio_apenas_com_tags_e_regiao_do_proje
         ]
     }
 
+    configurar_controles(s3)
     criar_bucket(s3, "123456789012")
-
+    s3.head_bucket.assert_called_once_with(
+        Bucket="ht-datalake-123456789012", ExpectedBucketOwner="123456789012"
+    )
+    s3.create_bucket.assert_not_called()
     s3.put_bucket_tagging.assert_not_called()
-    s3.put_public_access_block.assert_called_once()
+    s3.put_public_access_block.assert_not_called()
+    s3.put_bucket_policy.assert_not_called()
+    s3.put_bucket_lifecycle_configuration.assert_not_called()
 
 
 def test_criar_bucket_recusa_bucket_existente_de_outra_regiao():
     s3 = Mock()
     s3.meta.region_name = REGIAO
-    s3.create_bucket.side_effect = ClientError(
-        {
-            "Error": {
-                "Code": "BucketAlreadyOwnedByYou",
-                "Message": "Already owned",
-            },
-            "ResponseMetadata": {"HTTPStatusCode": 409},
-        },
-        "CreateBucket",
-    )
     s3.get_bucket_location.return_value = {"LocationConstraint": "us-west-2"}
 
     with pytest.raises(RuntimeError, match="não será alterado"):
@@ -196,16 +184,6 @@ def test_criar_bucket_recusa_bucket_existente_de_outra_regiao():
 def test_criar_bucket_recusa_bucket_existente_sem_tag_do_projeto():
     s3 = Mock()
     s3.meta.region_name = REGIAO
-    s3.create_bucket.side_effect = ClientError(
-        {
-            "Error": {
-                "Code": "BucketAlreadyOwnedByYou",
-                "Message": "Already owned",
-            },
-            "ResponseMetadata": {"HTTPStatusCode": 409},
-        },
-        "CreateBucket",
-    )
     s3.get_bucket_location.return_value = {"LocationConstraint": None}
     s3.get_bucket_tagging.return_value = {
         "TagSet": [{"Key": "Project", "Value": "outro-projeto"}]
@@ -239,6 +217,8 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
     )
 
     with Stubber(s3) as stubber:
+        stubber.add_client_error("head_bucket", "404", http_status_code=404,
+                                 expected_params={"Bucket": bucket, "ExpectedBucketOwner": conta_id})
         stubber.add_response(
             "create_bucket",
             {"Location": f"/{bucket}"},
@@ -248,7 +228,7 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
             "put_bucket_tagging",
             {},
             {
-                "Bucket": bucket,
+                "Bucket": bucket, "ExpectedBucketOwner": conta_id,
                 "Tagging": {
                     "TagSet": [
                         {"Key": "Name", "Value": bucket},
@@ -261,7 +241,7 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
             "put_public_access_block",
             {},
             {
-                "Bucket": bucket,
+                "Bucket": bucket, "ExpectedBucketOwner": conta_id,
                 "PublicAccessBlockConfiguration": {
                     "BlockPublicAcls": True,
                     "IgnorePublicAcls": True,
@@ -274,7 +254,7 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
             "put_bucket_ownership_controls",
             {},
             {
-                "Bucket": bucket,
+                "Bucket": bucket, "ExpectedBucketOwner": conta_id,
                 "OwnershipControls": {
                     "Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}],
                 },
@@ -284,7 +264,7 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
             "put_bucket_encryption",
             {},
             {
-                "Bucket": bucket,
+                "Bucket": bucket, "ExpectedBucketOwner": conta_id,
                 "ServerSideEncryptionConfiguration": {
                     "Rules": [
                         {
@@ -299,13 +279,13 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
         stubber.add_response(
             "put_bucket_policy",
             {},
-            {"Bucket": bucket, "Policy": ANY},
+            {"Bucket": bucket, "ExpectedBucketOwner": conta_id, "Policy": ANY},
         )
         stubber.add_response(
             "put_bucket_lifecycle_configuration",
             {},
             {
-                "Bucket": bucket,
+                "Bucket": bucket, "ExpectedBucketOwner": conta_id,
                 "LifecycleConfiguration": {
                     "Rules": [
                         {
@@ -320,3 +300,76 @@ def test_criar_bucket_usa_operacoes_s3_validas_sem_rede():
         )
 
         assert criar_bucket(s3, conta_id) == bucket
+
+
+def configurar_controles(s3):
+    from infra.implantar import _politica_tls, _BLOQUEIO, _PROPRIEDADE, _AES, _CICLO
+
+    s3.get_public_access_block.return_value = {"PublicAccessBlockConfiguration": _BLOQUEIO}
+    s3.get_bucket_ownership_controls.return_value = {"OwnershipControls": _PROPRIEDADE}
+    s3.get_bucket_encryption.return_value = {
+        "ServerSideEncryptionConfiguration": {"Rules": [{"ApplyServerSideEncryptionByDefault": _AES}]}
+    }
+    s3.get_bucket_policy.return_value = {"Policy": json.dumps(_politica_tls("ht-datalake-123456789012"))}
+    s3.get_bucket_lifecycle_configuration.return_value = _CICLO
+
+
+@pytest.mark.parametrize("codigo", ["403", "AccessDenied", "301", "500"])
+def test_existencia_ou_proprietario_incerto_impede_criacao(codigo):
+    s3 = Mock()
+    s3.meta.region_name = REGIAO
+    s3.head_bucket.side_effect = ClientError(
+        {"Error": {"Code": codigo}, "ResponseMetadata": {"HTTPStatusCode": 403}}, "HeadBucket"
+    )
+    with pytest.raises(ClientError):
+        criar_bucket(s3, "123456789012")
+    assert len(s3.method_calls) == 1
+
+
+@pytest.mark.parametrize("campo", ["politica", "ciclo", "criptografia"])
+def test_nao_sobrescreve_configuracao_desconhecida(campo):
+    s3 = Mock()
+    s3.meta.region_name = REGIAO
+    configurar_controles(s3)
+    s3.get_bucket_location.return_value = {}
+    s3.get_bucket_tagging.return_value = {"TagSet": [
+        {"Key": "Project", "Value": "horizontetech"},
+        {"Key": "Name", "Value": "ht-datalake-123456789012"},
+    ]}
+    if campo == "politica":
+        s3.get_bucket_policy.return_value = {"Policy": "{}"}
+    elif campo == "ciclo":
+        s3.get_bucket_lifecycle_configuration.return_value = {"Rules": [{"ID": "outra"}]}
+    else:
+        s3.get_bucket_encryption.return_value = {"ServerSideEncryptionConfiguration": {"Rules": []}}
+    with pytest.raises(RuntimeError, match="divergente"):
+        criar_bucket(s3, "123456789012")
+    assert all(c[0].startswith(("get_", "head_")) for c in s3.method_calls)
+
+
+def test_reutilizacao_s3_somente_leitura_e_conta_obrigatoria():
+    import boto3
+    from infra.implantar import _politica_tls, _BLOQUEIO, _PROPRIEDADE, _AES, _CICLO
+
+    conta = "123456789012"
+    bucket = f"ht-datalake-{conta}"
+    alvo = {"Bucket": bucket, "ExpectedBucketOwner": conta}
+    cliente = boto3.client("s3", region_name=REGIAO, config=Config(signature_version=UNSIGNED))
+    with Stubber(cliente) as sdk:
+        sdk.add_response("head_bucket", {}, alvo)
+        sdk.add_response("get_bucket_location", {}, alvo)
+        sdk.add_response("get_bucket_tagging", {"TagSet": [
+            {"Key": "Project", "Value": "horizontetech"},
+            {"Key": "Name", "Value": bucket},
+        ]}, alvo)
+        sdk.add_response("get_public_access_block", {"PublicAccessBlockConfiguration": _BLOQUEIO}, alvo)
+        sdk.add_response("get_bucket_ownership_controls", {"OwnershipControls": _PROPRIEDADE}, alvo)
+        sdk.add_response("get_bucket_encryption", {
+            "ServerSideEncryptionConfiguration": {
+                "Rules": [{"ApplyServerSideEncryptionByDefault": _AES, "BucketKeyEnabled": False}]
+            }
+        }, alvo)
+        sdk.add_response("get_bucket_policy", {"Policy": json.dumps(_politica_tls(bucket))}, alvo)
+        sdk.add_response("get_bucket_lifecycle_configuration", _CICLO, alvo)
+        assert criar_bucket(cliente, conta) == bucket
+        sdk.assert_no_pending_responses()

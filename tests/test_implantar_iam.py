@@ -25,7 +25,7 @@ def _papel_inexistente(**kwargs):
     )
 
 
-def test_criar_papeis_lambda_cria_somente_ingestao_e_processamento():
+def test_criar_papeis_lambda_cria_tres_papeis():
     iam = Mock()
     iam.meta.region_name = REGIAO
     iam.get_role.side_effect = _papel_inexistente
@@ -36,7 +36,7 @@ def test_criar_papeis_lambda_cria_somente_ingestao_e_processamento():
 
     papeis = criar_papeis_lambda(iam, CONTA_ID)
 
-    assert papeis == [NOME_INGESTAO, NOME_PROCESSAMENTO]
+    assert papeis == [NOME_INGESTAO, NOME_PROCESSAMENTO, "ht-assistente-role"]
     assert [call.kwargs["RoleName"] for call in iam.create_role.call_args_list] == papeis
     assert [call.kwargs["RoleName"] for call in iam.put_role_policy.call_args_list] == papeis
     assert all(
@@ -72,9 +72,9 @@ def test_criar_papeis_lambda_reutiliza_papeis_proprios_sem_duplicar():
 
     papeis = criar_papeis_lambda(iam, CONTA_ID)
 
-    assert papeis == [NOME_INGESTAO, NOME_PROCESSAMENTO]
+    assert papeis == [NOME_INGESTAO, NOME_PROCESSAMENTO, "ht-assistente-role"]
     iam.create_role.assert_not_called()
-    assert iam.put_role_policy.call_count == 2
+    assert iam.put_role_policy.call_count == 3
 
 
 def test_criar_papeis_lambda_recusa_papel_sem_tags_do_projeto():

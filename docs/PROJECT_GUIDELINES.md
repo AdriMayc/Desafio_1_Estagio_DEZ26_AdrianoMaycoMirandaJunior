@@ -1,6 +1,6 @@
 # PROJECT_GUIDELINES
 
-Documento principal. Ele e os três abaixo formam um único conjunto de regras obrigatórias:
+A matriz resume o enunciado v4. Os documentos abaixo registram decisões do projeto e procedimentos internos. A escolha de três Lambdas e de DDL sem crawler é arquitetural.
 
 - `ARCHITECTURE.md`: componentes, fluxos e dados.
 - `AWS_GOVERNANCE.md`: custo, segurança e IAM.
@@ -13,7 +13,8 @@ Cada decisão tem um único dono: o arquivo que a define. Os demais apenas a ref
 ## 1. Objetivo [PDF]
 Levar os dados e o assistente de políticas da Horizonte Tech (empresa fictícia) para a AWS: pipeline serverless, dados catalogados, custo conhecido e respostas geradas no Amazon Bedrock com fonte citada. Entrega individual por Pull Request.
 
-- Prazo: 31/12/2026, prorrogação informada pelo aluno (o PDF registra 23/12/2026).
+- O autor confirmou a prorrogação do prazo de 23/12/2026 para 31/12/2026.
+- O autor confirmou que as ferramentas registradas em [Como usei IA](../README.md#como-usei-ia) estão liberadas para a turma.
 - Meta: nota máxima nas 6 dimensões [APROVADO].
 
 ## 2. Requisitos
@@ -29,16 +30,16 @@ Levar os dados e o assistente de políticas da Horizonte Tech (empresa fictícia
 | R07 | Tabela `chunks` (`doc_id`, `secao`, `texto`, `status`), uma linha por seção | Obrigatório |
 | R08 | Parquet em `trusted`, `chunks` particionada por `status`, tabelas no Glue Data Catalog | Obrigatório |
 | R09 | 3 consultas Athena (1 com junção) e medição com e sem filtro de partição | Obrigatório |
-| R10 | Verificar contagem, nulos, duplicidade e schema; registrar falha e tratamento | Obrigatório |
+| R10 | Verificar contagem, nulos, duplicidade e schema; registrar falha e tratamento se ocorrerem | Obrigatório |
 | R11 | Reconciliar `raw` x `trusted` (12 documentos, 46 seções) | Obrigatório |
 | R12 | Assistente lê do bucket e `responder()` gera com Bedrock a partir do chunk | Obrigatório |
 | R13 | 10 perguntas nas versões extrativa e gerada, comparando fidelidade | Obrigatório |
 | R14 | Custo e latência na comparação | Obrigatório para nível 5 |
 | R15 | Pricing Calculator com premissas, localização dos logs, limpeza registrada | Obrigatório |
 | R16 | PR com `README.md`, `saidas.md`, `reflexao.md`, código, IAM e SQL | Obrigatório |
-| R17 | "Como usei IA" por Parte, com 1 sugestão aceita e 1 rejeitada | Obrigatório |
+| R17 | "Como usei IA" por Parte, com ao menos 1 sugestão aceita e 1 rejeitada no conjunto | Obrigatório |
 | R18 | Reflexão: 3 perguntas em texto corrido | Obrigatório |
-| R19 | Guardrail com 3 perguntas fora do escopo | Opcional (Stretch) |
+| R19 | Guardrail no Amazon Bedrock com 3 perguntas fora do escopo, resultados e ajustes | Opcional (Stretch) |
 
 ## 3. Restrições [PDF]
 1. Somente a conta indicada, sem conta pessoal.
@@ -96,20 +97,32 @@ Se um pedido contrariar uma regra: não executar, citar a regra, explicar o impa
 | R16-R18 | DEV 5 | Checklist do PR |
 | R19 | ARCH 4.5 | 3 perguntas, resultados e ajuste |
 
-## 6. Pendências
+## 6. Auditoria de entrega contra o enunciado v4
 
-| ID | Pendência | Bloqueia |
+Revisão de 29/12/2026. As evidências estão em [saidas.md](../saidas.md). A conferência abaixo segue as seis dimensões da rubrica das páginas 6 e 7. A nota depende da avaliação da turma.
+
+| Dimensão | Evidência conferida | Limite da evidência |
 |---|---|---|
-| P1 | Código original de `buscar()`, threshold e dependências para integrar o handler conforme R12-R14 | Resolvida localmente; implantação e avaliação real da Parte 4 pendentes |
-| P2 | Seções em Markdown iniciadas por `##`; status `vigente`/`revogada` em `metadados.csv` | Resolvida pelos insumos |
-| P3 | Amazon Nova Lite (`amazon.nova-lite-v1:0`) selecionado para início; confirmar autorização da turma e inferência liberada na conta em `us-east-1` | Parte 4 |
-| P4 | Confirmar que a ferramenta de IA usada é liberada para a turma | Entrega |
+| 1. Ambiente e segurança | Três papéis, políticas e justificativas. O papel da ingestão recebeu HTTP 403 ao listar o bucket. | O nome do bucket está com a conta mascarada. A negativa comprova a ação testada. |
+| 2. Ingestão | 13 recebimentos no CloudWatch e 25 ETags estáveis após o reenvio. | A causa da ausência inicial de eventos observados permanece indeterminada. |
+| 3. Catálogo | Duas tabelas, três consultas, junção e medição com e sem filtro. | Redução de 590 bytes sem economia comprovada na fatura. |
+| 4. Qualidade | Quatro controles e reconciliação de 12 documentos e 46 seções no S3. | A perda e a recuperação do Parquet foram reproduzidas em memória. |
+| 5. Assistente | 20 saídas finais, comparação de fidelidade, custo por modo e latências. P10 ficou sem fonte e sem geração. | P04, P05 e P07 perderam detalhes. Duas perguntas adicionais na Lambda recuperaram trechos irrelevantes. O modelo sinalizou informação insuficiente, mas o status permaneceu encontrado nos dois modos. |
+| 6. Documentação, custo e IA | README com decisões, alternativas, ferramentas por etapa, estimativa de 14 itens e registro de operação. | A reflexão é individual. A limpeza dos recursos de demonstração vem após o uso. |
+| Stretch | Bedrock Guardrails bloqueou os três casos externos e sete outros casos nos dois modos. | A amostra não garante cobertura para todas as formulações. |
+
+### Pendências para o autor
+
+- Revisar o README, a reflexão e as evidências.
+- Preparar os commits, publicar a branch e abrir o PR individual. Enviar o link no AI/R Learning.
+- Registrar a limpeza final após a demonstração.
 
 ## 7. Riscos
-- **Falha de qualidade:** o aluno espera ao menos um erro nos insumos e não quer injetar dados. Se nenhuma falha aparecer, parar e decidir: o nível 5 da dimensão 4 fica em risco.
-- **Concorrência:** os 13 envios geram execuções simultâneas. Gravações são determinísticas; validar as contagens após a carga.
-- **Layer com `pyarrow`:** uma regra da organização pode bloqueá-la; testar cedo.
-- **Regras da organização:** podem negar ações mesmo com o perfil administrador.
+
+- Falhas simuladas de qualidade devem ser identificadas como tal. Não modificar os insumos para provocar falha real.
+- Eventos concorrentes podem repetir trabalho. Após estabilização, conferir as duas zonas.
+- Os ZIPs incluem bibliotecas nativas. Validar o runtime e a memória no ambiente de destino.
+- A organização pode restringir ações mesmo com o perfil administrativo.
 
 ## 8. Controle de alterações
 

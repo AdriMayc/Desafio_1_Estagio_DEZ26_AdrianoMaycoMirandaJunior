@@ -18,7 +18,7 @@ from infra.config import (
 )
 from src.processamento.extrair import (
     MetadadoDocumento,
-    SecaoDocumento,
+    STATUS_VALIDOS,
     extrair_secoes,
     gerar_parquet_chunks,
     gerar_parquet_documentos,
@@ -52,47 +52,35 @@ def _ler_objeto(
     return conteudo, etag if isinstance(etag, str) else None
 
 
-def _objeto_ausente(error: ClientError) -> bool:
-    return error.response.get("Error", {}).get("Code") in {
-        "NoSuchKey",
-        "404",
-        "NotFound",
-    }
-
-
 def _ler_metadados_s3(
     s3: BaseClient,
     bucket: str,
 ) -> tuple[list[MetadadoDocumento], str] | None:
-    try:
-        conteudo, etag = _ler_objeto(s3, bucket, METADADOS_KEY)
-    except ClientError as error:
-        if _objeto_ausente(error):
-            return None
-        raise
+    # Com ListBucket limitado por prefixo, GetObject pode retornar 403 para
+    # chave ausente. Listar primeiro permite propagar qualquer erro de leitura.
+    if METADADOS_KEY not in _listar_chaves(s3, bucket, METADADOS_KEY):
+        return None
+    conteudo, etag = _ler_objeto(s3, bucket, METADADOS_KEY)
     if not etag:
         raise RuntimeError("metadados.csv não retornou ETag.")
     return ler_metadados_csv(conteudo), etag
 
 
-def _listar_chaves(s3: BaseClient, bucket: str, prefixo: str) -> set[str]:
+def _listar_chaves(s3: BaseClient, bucket: str, prefixo: str) -> dict[str, str | None]:
     paginador = s3.get_paginator("list_objects_v2")
-    chaves: set[str] = set()
+    chaves = {}
     for pagina in paginador.paginate(Bucket=bucket, Prefix=prefixo):
         for objeto in pagina.get("Contents", []):
             chave = objeto.get("Key")
             if isinstance(chave, str):
-                chaves.add(chave)
+                chaves[chave] = objeto.get("ETag")
     return chaves
 
 
 def _ler_controle(s3: BaseClient, bucket: str, chave: str) -> dict[str, Any] | None:
-    try:
-        conteudo, _ = _ler_objeto(s3, bucket, chave)
-    except ClientError as error:
-        if _objeto_ausente(error):
-            return None
-        raise
+    if chave not in _listar_chaves(s3, bucket, chave):
+        return None
+    conteudo, _ = _ler_objeto(s3, bucket, chave)
     try:
         controle = json.loads(conteudo.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -111,14 +99,19 @@ def _gravar_controle(s3: BaseClient, bucket: str, chave: str, controle: dict) ->
     )
 
 
+def _confirmar_etag(s3: BaseClient, bucket: str, chave: str, esperado: str) -> None:
+    if s3.head_object(Bucket=bucket, Key=chave).get("ETag") != esperado:
+        raise RuntimeError(f"O objeto S3 {chave} mudou durante o processamento.")
+
+
 def _processar_documento(
     s3: BaseClient,
     bucket: str,
     chave: str,
     metadado: MetadadoDocumento,
+    etag_csv: str,
 ) -> str:
-    resposta_head = s3.head_object(Bucket=bucket, Key=chave)
-    etag = resposta_head.get("ETag")
+    etag = s3.head_object(Bucket=bucket, Key=chave).get("ETag")
     if not isinstance(etag, str) or not etag:
         raise RuntimeError(f"O objeto S3 {chave} não retornou ETag.")
 
@@ -128,7 +121,16 @@ def _processar_documento(
         "pipeline_version": PIPELINE_VERSION,
     }
     chave_controle = f"{CONTROLE_PREFIX}{metadado.doc_id}.json"
-    if _ler_controle(s3, bucket, chave_controle) == assinatura:
+    chave_parquet = f"{CHUNKS_PREFIX}{metadado.status}/{metadado.doc_id}.parquet"
+    controle = _ler_controle(s3, bucket, chave_controle)
+    destinos = _listar_chaves(s3, bucket, CHUNKS_PREFIX)
+    antigas = {
+        f"{CHUNKS_PREFIX}{status}/{metadado.doc_id}.parquet"
+        for status in STATUS_VALIDOS if status != metadado.status
+    } & destinos.keys()
+    etag_destino = destinos.get(chave_parquet)
+    if (not antigas and etag_destino
+            and controle == {**assinatura, "etag_parquet": etag_destino}):
         _registrar(
             "ignorado",
             "pipeline:documento",
@@ -139,27 +141,25 @@ def _processar_documento(
     conteudo, etag_leitura = _ler_objeto(s3, bucket, chave)
     if etag_leitura != etag:
         raise RuntimeError(f"O objeto S3 {chave} mudou durante o processamento.")
-    secoes: list[SecaoDocumento] = extrair_secoes(
+    secoes = extrair_secoes(
         conteudo,
         metadado.doc_id,
         metadado.status,
     )
-    chave_parquet = (
-        f"{CHUNKS_PREFIX}{metadado.status}/{metadado.doc_id}.parquet"
+    parquet = gerar_parquet_chunks(secoes)
+    _confirmar_etag(s3, bucket, METADADOS_KEY, etag_csv)
+    gravacao = s3.put_object(
+        Bucket=bucket, Key=chave_parquet, Body=parquet, ContentType=_TIPO_PARQUET,
     )
-    s3.put_object(
-        Bucket=bucket,
-        Key=chave_parquet,
-        Body=gerar_parquet_chunks(secoes),
-        ContentType=_TIPO_PARQUET,
-    )
+    if not gravacao.get("ETag"):
+        raise RuntimeError("Gravação do Parquet sem ETag.")
+    for antiga in antigas:
+        _confirmar_etag(s3, bucket, METADADOS_KEY, etag_csv)
+        s3.delete_object(Bucket=bucket, Key=antiga)
 
-    chaves_antigas = _listar_chaves(s3, bucket, CHUNKS_PREFIX)
-    sufixo = f"/{metadado.doc_id}.parquet"
-    for chave_antiga in sorted(chaves_antigas):
-        if chave_antiga.endswith(sufixo) and chave_antiga != chave_parquet:
-            s3.delete_object(Bucket=bucket, Key=chave_antiga)
-
+    _confirmar_etag(s3, bucket, chave, etag)
+    _confirmar_etag(s3, bucket, METADADOS_KEY, etag_csv)
+    assinatura["etag_parquet"] = gravacao["ETag"]
     _gravar_controle(s3, bucket, chave_controle, assinatura)
     _registrar(
         "processado",
@@ -188,13 +188,14 @@ def _processar_arquivo_metadados(
         ContentType=_TIPO_PARQUET,
     )
 
-    chaves_corpus = _listar_chaves(s3, bucket, CORPUS_PREFIX)
-    chaves_esperadas = {f"{CORPUS_PREFIX}{item.arquivo}" for item in metadados}
+    _confirmar_etag(s3, bucket, METADADOS_KEY, etag)
+    chaves_corpus = _listar_chaves(s3, bucket, CORPUS_PREFIX).keys()
     contagem = {"processado": 0, "ignorado": 0, "aguardando": 0}
     por_chave = {f"{CORPUS_PREFIX}{item.arquivo}": item for item in metadados}
 
+    chaves_esperadas = por_chave.keys()
     for chave in sorted(chaves_esperadas & chaves_corpus):
-        resultado = _processar_documento(s3, bucket, chave, por_chave[chave])
+        resultado = _processar_documento(s3, bucket, chave, por_chave[chave], etag)
         contagem[resultado] += 1
 
     ausentes = chaves_esperadas - chaves_corpus
@@ -227,14 +228,13 @@ def _processar_evento_validado(
     bucket: str,
     chave: str,
 ) -> dict[str, Any]:
+    dados_metadados = _ler_metadados_s3(s3, bucket)
     if chave == METADADOS_KEY:
-        dados_metadados = _ler_metadados_s3(s3, bucket)
         if dados_metadados is None:
             raise RuntimeError("O evento informa metadados.csv, mas o objeto não existe.")
         metadados, etag = dados_metadados
         return _processar_arquivo_metadados(s3, bucket, metadados, etag)
 
-    dados_metadados = _ler_metadados_s3(s3, bucket)
     if dados_metadados is None:
         _registrar(
             "aguardando_metadados",
@@ -243,7 +243,7 @@ def _processar_evento_validado(
         )
         return {"status": "aguardando_metadados"}
 
-    metadados, _ = dados_metadados
+    metadados, etag = dados_metadados
     metadado = next(
         (
             item
@@ -260,7 +260,7 @@ def _processar_evento_validado(
         )
         return {"status": "aguardando_metadados"}
 
-    resultado = _processar_documento(s3, bucket, chave, metadado)
+    resultado = _processar_documento(s3, bucket, chave, metadado, etag)
     return {"status": resultado, "doc_id": metadado.doc_id}
 
 

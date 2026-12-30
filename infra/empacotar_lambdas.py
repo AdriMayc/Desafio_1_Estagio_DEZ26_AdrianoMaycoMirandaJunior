@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import io
 import os
 import subprocess
 import sys
@@ -146,39 +147,7 @@ def _instalar_pyarrow_linux(
     destino: Path,
     raiz_projeto: Path,
 ) -> None:
-    comando = [
-        sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "--target",
-        str(destino),
-        "--no-deps",
-        "--only-binary=:all:",
-        "--platform",
-        _plataforma_linux(arquitetura),
-        "--implementation",
-        "cp",
-        "--python-version",
-        PYTHON_VERSION,
-        "--abi",
-        "cp313",
-        _requisito_pyarrow(raiz_projeto),
-    ]
-    destino.mkdir(parents=True, exist_ok=True)
-    resultado = subprocess.run(
-        comando,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if resultado.returncode:
-        detalhe = resultado.stderr.strip() or resultado.stdout.strip()
-        raise RuntimeError(
-            f"Falha ao obter PyArrow para Linux/Python {PYTHON_VERSION}/"
-            f"{arquitetura}; pip terminou com código {resultado.returncode}: "
-            f"{detalhe}"
-        )
+    _instalar_linux(arquitetura, destino, (_requisito_pyarrow(raiz_projeto),))
 
 
 def _requisitos_assistente(raiz_projeto: Path) -> tuple[str, ...]:
@@ -210,6 +179,10 @@ def _instalar_assistente_linux(
     destino: Path,
     raiz_projeto: Path,
 ) -> None:
+    _instalar_linux(arquitetura, destino, _requisitos_assistente(raiz_projeto))
+
+
+def _instalar_linux(arquitetura: str, destino: Path, requisitos: tuple[str, ...]) -> None:
     comando = [
         sys.executable,
         "-m",
@@ -227,7 +200,8 @@ def _instalar_assistente_linux(
         PYTHON_VERSION,
         "--abi",
         "cp313",
-        *_requisitos_assistente(raiz_projeto),
+        *requisitos,
+        "--no-compile",
     ]
     destino.mkdir(parents=True, exist_ok=True)
     resultado = subprocess.run(
@@ -239,7 +213,7 @@ def _instalar_assistente_linux(
     if resultado.returncode:
         detalhe = resultado.stderr.strip() or resultado.stdout.strip()
         raise RuntimeError(
-            f"Falha ao obter dependências do assistente para Linux/"
+            f"Falha ao obter dependências para Linux/"
             f"Python {PYTHON_VERSION}/{arquitetura}; pip terminou com código "
             f"{resultado.returncode}: {detalhe}"
         )
@@ -263,7 +237,7 @@ def _motivo_arquivo_proibido(caminho: str) -> str | None:
         return "arquivo de ambiente ou temporário"
     if nome == ".env" or nome.startswith(".env."):
         return "arquivo de ambiente"
-    if nome == "metadados.csv":
+    if nome in {"metadados.csv", "perguntas_gabarito.csv"}:
         return "metadados do corpus"
     if sufixo in {".pem", ".key", ".p12", ".pfx", ".zip", ".whl", ".tmp"}:
         return "credencial ou arquivo temporário"
@@ -409,6 +383,8 @@ def _validar_estrutura(
     modulo_handler, funcao_handler = _HANDLERS[nome_pacote].rsplit(".", 1)
     arquivo_handler = modulo_handler.replace(".", "/") + ".py"
     obrigatorios.add(arquivo_handler)
+    if arquivo_handler not in nomes:
+        raise RuntimeError(f"{nome_pacote} não contém o handler {modulo_handler}.")
     ausentes = obrigatorios - nomes
     if ausentes:
         raise RuntimeError(
@@ -487,26 +463,10 @@ def _validar_estrutura(
         if not extensao_alvo:
             raise RuntimeError(
                 "O ZIP não contém extensão PyArrow Linux CPython 3.13 "
-                f"compatível com {arquitetura}."
+                f"compatível para {arquitetura}."
             )
     if nome_pacote == "ht-assistente":
-        raizes_dependencias = {
-            PurePosixPath(nome).parts[0] for nome in nomes
-        }
-        dependencias_ausentes = {
-            "cloudpickle",
-            "joblib",
-            "narwhals",
-            "numpy",
-            "numpy.libs",
-            "pandas",
-            "scipy",
-            "scipy.libs",
-            "sklearn",
-            "scikit_learn.libs",
-            "threadpoolctl.py",
-            "tzdata",
-        } - raizes_dependencias
+        dependencias_ausentes = _RAIZES_PERMITIDAS[nome_pacote] - raizes
         if dependencias_ausentes:
             raise RuntimeError(
                 "Dependências ausentes no ZIP do assistente: "
@@ -564,6 +524,27 @@ def _criar_zip(caminho: Path, arquivos: dict[str, bytes]) -> None:
             )
 
 
+def validar_pacote(codigo: bytes, nome_pacote: str, arquitetura: str) -> tuple[int, int]:
+    """Confere os mesmos bytes que serão enviados, inclusive no provisionamento."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(codigo)) as pacote:
+            infos = [info for info in pacote.infolist() if not info.is_dir()]
+            tamanho = sum(info.file_size for info in infos)
+            _validar_limite_extraido(tamanho, nome_pacote)
+            if len({info.filename for info in infos}) != len(infos):
+                raise RuntimeError(f"Entradas duplicadas no ZIP de {nome_pacote}.")
+            # read confere o CRC. Conservar em memória apenas os fontes do projeto.
+            arquivos = {}
+            for info in infos:
+                nome = info.filename
+                conteudo = pacote.read(info)
+                arquivos[nome] = conteudo if nome.startswith(("src/", "infra/")) else b""
+    except zipfile.BadZipFile as error:
+        raise RuntimeError(f"Pacote inválido ou corrompido: {nome_pacote}") from error
+    _validar_estrutura(arquivos, nome_pacote, arquitetura)
+    return len(infos), tamanho
+
+
 def _validar_zip(
     caminho_zip: Path,
     nome_pacote: str,
@@ -571,22 +552,15 @@ def _validar_zip(
     caminho_relatorio: Path,
     dependencias: tuple[str, ...],
 ) -> ResultadoPacote:
-    with zipfile.ZipFile(caminho_zip, mode="r") as pacote:
-        corrompido = pacote.testzip()
-        if corrompido is not None:
-            raise RuntimeError(f"Arquivo corrompido no ZIP: {corrompido}")
-        infos = [info for info in pacote.infolist() if not info.is_dir()]
-        arquivos = {info.filename: pacote.read(info.filename) for info in infos}
-
-    _validar_estrutura(arquivos, nome_pacote, arquitetura)
-    bytes_descompactados = sum(info.file_size for info in infos)
-    _validar_limite_extraido(bytes_descompactados, nome_pacote)
+    quantidade, bytes_descompactados = validar_pacote(
+        caminho_zip.read_bytes(), nome_pacote, arquitetura
+    )
     return ResultadoPacote(
         nome=nome_pacote,
         handler=_HANDLERS[nome_pacote],
         arquitetura=arquitetura,
         caminho=caminho_relatorio,
-        quantidade_arquivos=len(infos),
+        quantidade_arquivos=quantidade,
         bytes_compactados=caminho_zip.stat().st_size,
         bytes_descompactados=bytes_descompactados,
         dependencias=dependencias,

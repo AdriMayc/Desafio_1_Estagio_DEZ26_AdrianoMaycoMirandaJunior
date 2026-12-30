@@ -1,25 +1,7 @@
-# Políticas IAM
+# Templates de execução
 
-Os JSON são templates carregados por `infra/iam.py`. Os marcadores de conta,
-região e bucket são preenchidos em memória; não inclua IDs nem credenciais nos
-arquivos versionados.
+`infra.iam.carregar_documentos_iam` substitui conta, região e bucket em memória. O template do assistente começa sem permissão de inferência. Somente a seleção explícita de um modelo regional anexa a ação no ARN exato. Ao executar novamente a criação de papéis sem o modelo, a política volta ao modo extrativo.
 
-- `lambda-trust.json`: trust policy somente para `lambda.amazonaws.com`.
-- `ht-ingestao-role.json`: logs e invocação da Lambda de processamento; sem acesso S3.
-- `ht-processamento-role.json`: origem e controle em leitura, escrita em `trusted/`
-  e exclusão limitada a `trusted/chunks/`.
-- `ht-assistente-role.json`: logs e leitura somente de `raw/corpus/` e
-  `raw/metadados.csv`.
+Com `--guardrail ID:VERSAO`, o gerador acrescenta `bedrock:ApplyGuardrail` para um único ARN regional. A versão numerada fica na configuração da Lambda. Mantenha a opção ao reaplicar o IAM para preservar o acesso.
 
-`bedrock:InvokeModel` não está incluído: Nova Lite (`amazon.nova-lite-v1:0`) foi
-escolhido para início, mas sua autorização pela turma e disponibilidade na
-conta ainda precisam ser confirmadas. Quando liberado, a permissão deve apontar
-somente ao ARN desse modelo. Nenhum papel recebe ações administrativas,
-`Action: "*"` ou `Resource: "*"`.
-
-`python -m infra.implantar_iam` faz somente a validação de identidade por padrão.
-Use `--criar-papeis` para criar ou atualizar apenas `ht-ingestao-role` e
-`ht-processamento-role`. O script recusa papéis existentes sem as tags do
-projeto, com política de confiança divergente ou com permissões adicionais.
-O papel de assistente e qualquer permissão Bedrock permanecem fora desta etapa.
-
+A [governança](../../docs/AWS_GOVERNANCE.md) descreve as ações, os recursos e a demonstração de negativa. O [README](../../README.md) indica a ordem de implantação.

@@ -56,39 +56,21 @@ def criar_chunks(documentos: pd.DataFrame) -> list[dict[str, str]]:
 
     for _, row in documentos.iterrows():
         linhas = row["texto"].splitlines()
-        nome_secao_atual: str | None = None
-        texto_secao: list[str] = []
-
+        secoes: list[tuple[str, list[str]]] = []
         for linha in linhas:
             if linha.startswith("Empresa:"):
                 continue
-
             if re.match(r"^##\s+", linha):
-                if nome_secao_atual is not None:
-                    chunks.append(
-                        {
-                            "doc_id": row["doc_id"],
-                            "titulo do documento": row["titulo"],
-                            "nome da seção": nome_secao_atual,
-                            "status": row["status"],
-                            "texto da seção": " ".join(texto_secao).strip(),
-                        }
-                    )
+                secoes.append((linha[2:].strip(), []))
+            elif secoes:
+                secoes[-1][1].append(linha.rstrip())
 
-                nome_secao_atual = re.sub(r"^##\s*", "", linha).strip()
-                texto_secao = []
-            elif nome_secao_atual is not None:
-                texto_secao.append(linha.rstrip())
-
-        if nome_secao_atual is not None:
-            chunks.append(
-                {
-                    "doc_id": row["doc_id"],
-                    "titulo do documento": row["titulo"],
-                    "nome da seção": nome_secao_atual,
-                    "status": row["status"],
-                    "texto da seção": " ".join(texto_secao).strip(),
-                }
-            )
-
+        for nome, corpo in secoes:
+            chunks.append({
+                "doc_id": row["doc_id"],
+                "titulo do documento": row["titulo"],
+                "nome da seção": nome,
+                "status": row["status"],
+                "texto da seção": " ".join(corpo).strip(),
+            })
     return chunks

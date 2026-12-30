@@ -83,7 +83,16 @@ def test_processamento_fica_limitado_aos_prefixos_necessarios(documentos_iam):
         for statement in s3_statements
         if statement["Action"] == "s3:DeleteObject"
     )
-    assert delete_statement["Resource"] == f"{bucket_arn}/trusted/chunks/*"
+    assert set(delete_statement["Resource"]) == {
+        f"{bucket_arn}/trusted/chunks/status={status}/*.parquet"
+        for status in ("vigente", "revogada")
+    }
+    escrita = next(st for st in s3_statements if st["Action"] == "s3:PutObject")
+    assert set(escrita["Resource"]) == {
+        *delete_statement["Resource"],
+        f"{bucket_arn}/trusted/documentos/documentos.parquet",
+        f"{bucket_arn}/trusted/_controle/*.json",
+    }
 
     list_statement = next(
         statement
@@ -92,9 +101,8 @@ def test_processamento_fica_limitado_aos_prefixos_necessarios(documentos_iam):
     )
     assert list_statement["Resource"] == bucket_arn
     assert set(list_statement["Condition"]["StringLike"]["s3:prefix"]) == {
-        "raw/*",
-        "trusted/_controle/*",
-        "trusted/chunks/*",
+        "raw/metadados.csv", "raw/corpus/",
+        "trusted/_controle/*.json", "trusted/chunks/status=",
     }
 
 
@@ -109,7 +117,7 @@ def test_assistente_le_somente_corpus_e_metadados_e_nao_chama_bedrock(
     )
 
     assert set(get_statement["Resource"]) == {
-        f"{NOME_BUCKET_ARN}/raw/corpus/*",
+        f"{NOME_BUCKET_ARN}/raw/corpus/*.md",
         f"{NOME_BUCKET_ARN}/raw/metadados.csv",
     }
     assert not any(
@@ -125,8 +133,7 @@ def test_assistente_le_somente_corpus_e_metadados_e_nao_chama_bedrock(
     )
     assert list_statement["Resource"] == NOME_BUCKET_ARN
     assert set(list_statement["Condition"]["StringLike"]["s3:prefix"]) == {
-        "raw/corpus/*",
-        "raw/metadados.csv",
+        "raw/corpus/",
     }
 
 
@@ -136,3 +143,13 @@ NOME_BUCKET_ARN = f"arn:aws:s3:::{NOME_BUCKET}"
 def test_id_conta_invalido_nao_carrega_politicas():
     with pytest.raises(ValueError, match="12 dígitos"):
         carregar_documentos_iam("not-an-account")
+
+def test_bedrock_somente_para_modelo_regional_explicito():
+    docs = carregar_documentos_iam(CONTA_ID, "amazon.nova-lite-v1:0")
+    assert [(nome, st["Resource"]) for nome, doc in docs.items()
+            for st in doc["Statement"] if "bedrock:InvokeModel" in _acoes(st)] == [
+        ("ht-assistente-role", "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-lite-v1:0")
+    ]
+    for modelo in ("*", "amazon.*", "arn:aws:bedrock:::*", ""):
+        with pytest.raises(ValueError):
+            carregar_documentos_iam(CONTA_ID, modelo)

@@ -15,8 +15,9 @@
       "Effect": "Allow",
       "Action": "s3:GetObject",
       "Resource": [
-        "arn:aws:s3:::${BUCKET_NAME}/raw/*",
-        "arn:aws:s3:::${BUCKET_NAME}/trusted/_controle/*"
+        "arn:aws:s3:::${BUCKET_NAME}/raw/corpus/*.md",
+        "arn:aws:s3:::${BUCKET_NAME}/raw/metadados.csv",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/_controle/*.json"
       ]
     },
     {
@@ -27,9 +28,10 @@
       "Condition": {
         "StringLike": {
           "s3:prefix": [
-            "raw/*",
-            "trusted/_controle/*",
-            "trusted/chunks/*"
+            "raw/corpus/",
+            "raw/metadados.csv",
+            "trusted/_controle/*.json",
+            "trusted/chunks/status="
           ]
         }
       }
@@ -38,13 +40,21 @@
       "Sid": "WriteTrustedObjects",
       "Effect": "Allow",
       "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::${BUCKET_NAME}/trusted/*"
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/documentos/documentos.parquet",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/_controle/*.json",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/status=vigente/*.parquet",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/status=revogada/*.parquet"
+      ]
     },
     {
       "Sid": "DeleteOldChunkPartitions",
       "Effect": "Allow",
       "Action": "s3:DeleteObject",
-      "Resource": "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/*"
+      "Resource": [
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/status=vigente/*.parquet",
+        "arn:aws:s3:::${BUCKET_NAME}/trusted/chunks/status=revogada/*.parquet"
+      ]
     }
   ]
 }

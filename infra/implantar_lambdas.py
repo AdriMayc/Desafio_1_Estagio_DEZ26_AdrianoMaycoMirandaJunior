@@ -1,10 +1,9 @@
-"""Prepare or explicitly provision the two S3 pipeline Lambda functions."""
+"""Prepare or explicitly provision the three Lambda functions."""
 
 import argparse
 import base64
 import hashlib
 import json
-import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,14 +19,18 @@ from infra.config import (
     NOME_INGESTAO,
     NOME_PROCESSAMENTO,
     PERFIL_AWS,
-    REGIAO,
     RUNTIME_LAMBDA,
     TIMEOUT_INGESTAO_SEGUNDOS,
     TIMEOUT_PROCESSAMENTO_SEGUNDOS,
-    VERSAO_PYTHON_LAMBDA,
+    NOME_ASSISTENTE,
+    MEMORIA_ASSISTENTE_MB,
+    TIMEOUT_ASSISTENTE_SEGUNDOS,
+    MODELO_BEDROCK,
     nome_bucket,
 )
-from infra.empacotar_lambdas import LIMITE_ZIP_BYTES, PLATAFORMAS_LINUX
+from infra.empacotar_lambdas import LIMITE_ZIP_BYTES, PLATAFORMAS_LINUX, validar_pacote
+from infra.iam import arn_modelo, carregar_documentos_iam
+from infra.implantar_iam import ler_politica, validar_papel_existente
 from infra.implantar import validar_bucket_existente, validar_regiao
 
 _PROJETO = "horizontetech"
@@ -72,7 +75,7 @@ class ConfiguracaoFuncao:
 def _configuracoes_funcoes(
     arquitetura: str,
     diretorio_pacotes: Path,
-) -> tuple[ConfiguracaoFuncao, ConfiguracaoFuncao]:
+) -> tuple[ConfiguracaoFuncao, ...]:
     if arquitetura not in PLATAFORMAS_LINUX:
         raise ValueError("A arquitetura deve ser 'x86_64' ou 'arm64'.")
     return (
@@ -91,6 +94,14 @@ def _configuracoes_funcoes(
             memoria_mb=MEMORIA_PROCESSAMENTO_MB,
             timeout_segundos=TIMEOUT_PROCESSAMENTO_SEGUNDOS,
             caminho_zip=diretorio_pacotes / f"{NOME_PROCESSAMENTO}-{arquitetura}.zip",
+        ),
+        ConfiguracaoFuncao(
+            nome=NOME_ASSISTENTE,
+            papel=f"{NOME_ASSISTENTE}-role",
+            handler="src.assistente.handler.handler",
+            memoria_mb=MEMORIA_ASSISTENTE_MB,
+            timeout_segundos=TIMEOUT_ASSISTENTE_SEGUNDOS,
+            caminho_zip=diretorio_pacotes / f"{NOME_ASSISTENTE}-{arquitetura}.zip",
         ),
     )
 
@@ -118,64 +129,35 @@ def _carregar_pacotes(
         caminho = definicao.caminho_zip
         if not caminho.is_file():
             raise FileNotFoundError(f"Pacote Lambda ausente: {caminho}")
-        tamanho = caminho.stat().st_size
-        if tamanho > LIMITE_ZIP_BYTES:
-            raise ValueError(
-                f"{caminho.name} tem {tamanho} bytes e excede o limite de "
-                f"upload direto de {LIMITE_ZIP_BYTES}; este provisionador não "
-                "faz upload para S3."
-            )
-        try:
-            with zipfile.ZipFile(caminho) as pacote:
-                corrompido = pacote.testzip()
-                if corrompido:
-                    raise RuntimeError(
-                        f"Arquivo corrompido em {caminho.name}: {corrompido}"
-                    )
-                nomes = set(pacote.namelist())
-        except zipfile.BadZipFile as error:
-            raise RuntimeError(f"Pacote inválido: {caminho}") from error
-
-        modulo = definicao.handler.rsplit(".", 1)[0].replace(".", "/") + ".py"
-        if modulo not in nomes:
-            raise RuntimeError(
-                f"{caminho.name} não contém o handler {definicao.handler}."
-            )
-        tem_pyarrow = any(nome.startswith("pyarrow/") for nome in nomes)
-        if definicao.nome == NOME_INGESTAO and tem_pyarrow:
-            raise RuntimeError("O pacote de ingestão não deve conter PyArrow.")
-        if definicao.nome == NOME_PROCESSAMENTO:
-            if not tem_pyarrow:
-                raise RuntimeError(
-                    "O pacote de processamento precisa conter PyArrow."
-                )
-            sufixo = {
-                "x86_64": "x86_64-linux-gnu.so",
-                "arm64": "aarch64-linux-gnu.so",
-            }[arquitetura]
-            if not any(
-                nome.lower().endswith(sufixo) and "cpython-313" in nome.lower()
-                for nome in nomes
-            ):
-                raise RuntimeError(
-                    f"{caminho.name} não contém PyArrow Linux/Python 3.13 "
-                    f"para {arquitetura}."
-                )
-        pacotes[definicao.nome] = caminho.read_bytes()
+        if not 128 <= definicao.memoria_mb <= 10240 or not 1 <= definicao.timeout_segundos <= 900:
+            raise ValueError(f"Memória ou timeout inválido para {definicao.nome}.")
+        codigo = caminho.read_bytes()
+        validar_pacote(codigo, definicao.nome, arquitetura)
+        pacotes[definicao.nome] = codigo
     return pacotes
 
 
-def _validar_papel(iam: BaseClient, nome_papel: str) -> str:
-    papel = iam.get_role(RoleName=nome_papel).get("Role", {})
-    tags = {tag["Key"]: tag["Value"] for tag in papel.get("Tags", [])}
-    if tags.get("Project") != _PROJETO or tags.get("Name") != nome_papel:
-        raise RuntimeError(
-            f"O papel {nome_papel} não está identificado como recurso do projeto."
-        )
-    arn = papel.get("Arn")
-    if not isinstance(arn, str) or not arn:
-        raise RuntimeError(f"O papel {nome_papel} não retornou um ARN válido.")
-    return arn
+def _validar_papeis(
+    iam: BaseClient, conta_id: str, definicoes: tuple[ConfiguracaoFuncao, ...], modelo: str,
+    guardrail: str | None = None,
+) -> dict[str, str]:
+    documentos = carregar_documentos_iam(conta_id, modelo, guardrail)
+    arns = {}
+    for funcao in definicoes:
+        nome = funcao.papel
+        politica = f"{funcao.nome}-permissions"
+        papel = validar_papel_existente(iam, nome, politica, documentos["trust_lambda"])
+        esperado = f"arn:aws:iam::{conta_id}:role/{nome}"
+        if not papel or papel.get("Arn") != esperado:
+            raise RuntimeError(f"Papel ausente ou ARN inesperado para {nome}.")
+        permitidas = [documentos[nome]]
+        if funcao.nome == NOME_ASSISTENTE:
+            # O modo extrativo pode ser implantado antes da autorização do modelo.
+            permitidas.append(carregar_documentos_iam(conta_id, guardrail=guardrail)[nome])
+        if ler_politica(iam, nome, politica) not in permitidas:
+            raise RuntimeError(f"Política divergente em {nome}. Revise o IAM antes da implantação.")
+        arns[funcao.nome] = esperado
+    return arns
 
 
 def _garantir_grupo_logs(
@@ -216,6 +198,34 @@ def _esperar_lambda(
     )
 
 
+def _origem_codigo(
+    s3: BaseClient | None, bucket: str, nome: str, codigo: bytes, checksum: str
+) -> dict:
+    if len(codigo) <= LIMITE_ZIP_BYTES:
+        return {"ZipFile": codigo}
+    if s3 is None:
+        raise ValueError("O pacote acima de 50 MiB exige implantação via S3.")
+    conta = bucket.rsplit("-", 1)[-1]
+    if nome_bucket(conta) != bucket:
+        raise ValueError("Bucket de artefatos inválido.")
+    chave = f"artefatos/{nome}/{base64.b64decode(checksum).hex()}.zip"
+    alvo = {"Bucket": bucket, "Key": chave, "ExpectedBucketOwner": conta}
+    try:
+        objeto = s3.head_object(**alvo, ChecksumMode="ENABLED")
+    except ClientError as erro:
+        if erro.response["Error"]["Code"] not in {"404", "NoSuchKey", "NotFound"}:
+            raise
+        objeto = s3.put_object(
+            **alvo, Body=codigo, IfNoneMatch="*", ChecksumSHA256=checksum
+        )
+    if objeto.get("ChecksumSHA256") != checksum:
+        raise RuntimeError(f"Checksum SHA-256 divergente ou ausente em {chave}.")
+    origem = {"S3Bucket": bucket, "S3Key": chave}
+    if objeto.get("VersionId"):
+        origem["S3ObjectVersion"] = objeto["VersionId"]
+    return origem
+
+
 def _criar_ou_atualizar_funcao(
     cliente_lambda: BaseClient,
     definicao: ConfiguracaoFuncao,
@@ -223,18 +233,31 @@ def _criar_ou_atualizar_funcao(
     bucket: str,
     arquitetura: str,
     codigo_zip: bytes,
+    s3: BaseClient | None = None,
+    modelo: str = MODELO_BEDROCK,
+    guardrail: str | None = None,
 ) -> str:
+    variaveis = {"BUCKET": bucket}
+    if definicao.nome == NOME_ASSISTENTE:
+        arn_modelo(modelo)
+        variaveis["MODEL_ID"] = modelo
+        if guardrail is not None:
+            variaveis["GUARDRAIL"] = guardrail
+
     codigo_sha256 = base64.b64encode(hashlib.sha256(codigo_zip).digest()).decode(
         "ascii"
     )
+
+    def origem() -> dict:
+        return _origem_codigo(s3, bucket, definicao.nome, codigo_zip, codigo_sha256)
+
     desejada = {
         "Runtime": RUNTIME_LAMBDA,
         "Role": role_arn,
         "Handler": definicao.handler,
         "Timeout": definicao.timeout_segundos,
         "MemorySize": definicao.memoria_mb,
-        "Environment": {"Variables": {"BUCKET": bucket}},
-        "Architectures": [arquitetura],
+        "Environment": {"Variables": variaveis},
     }
 
     try:
@@ -244,20 +267,15 @@ def _criar_ou_atualizar_funcao(
             raise
         resposta = cliente_lambda.create_function(
             FunctionName=definicao.nome,
-            Runtime=RUNTIME_LAMBDA,
-            Role=role_arn,
-            Handler=definicao.handler,
-            Code={"ZipFile": codigo_zip},
+            **desejada,
+            Code=origem(),
             Description=f"Pipeline Horizonte Tech: {definicao.nome}.",
-            Timeout=definicao.timeout_segundos,
-            MemorySize=definicao.memoria_mb,
             Publish=False,
-            Environment={"Variables": {"BUCKET": bucket}},
             Architectures=[arquitetura],
             Tags={"Name": definicao.nome, "Project": _PROJETO},
         )
         _esperar_lambda(cliente_lambda, definicao.nome, "function_active_v2")
-        arn = resposta.get("Configuration", {}).get("FunctionArn")
+        arn = resposta.get("FunctionArn")
         if not isinstance(arn, str) or not arn:
             raise RuntimeError(
                 f"A criação de {definicao.nome} não retornou FunctionArn."
@@ -272,14 +290,21 @@ def _criar_ou_atualizar_funcao(
         )
 
     configuracao_atual = atual.get("Configuration", {})
+    ambiente = configuracao_atual.get("Environment", {})
+    if ambiente.get("Error") or ambiente.get("Variables", {}).keys() - variaveis.keys():
+        raise RuntimeError(f"Ambiente desconhecido em {definicao.nome}. Revise antes de atualizar.")
     if configuracao_atual.get("PackageType", "Zip") != "Zip":
         raise RuntimeError(
             f"A função {definicao.nome} não usa um pacote ZIP; não será alterada."
         )
-    if configuracao_atual.get("CodeSha256") != codigo_sha256:
+    if (
+        configuracao_atual.get("CodeSha256") != codigo_sha256
+        or configuracao_atual.get("Architectures", ["x86_64"]) != [arquitetura]
+    ):
         cliente_lambda.update_function_code(
             FunctionName=definicao.nome,
-            ZipFile=codigo_zip,
+            **origem(),
+            Architectures=[arquitetura],
             Publish=False,
         )
         _esperar_lambda(cliente_lambda, definicao.nome, "function_updated_v2")
@@ -321,11 +346,9 @@ def _permissao_existente_corresponde(
     if isinstance(principal, str):
         principal_correto = principal == "s3.amazonaws.com"
     else:
-        principal_correto = principal.get("Service") == "s3.amazonaws.com"
+        principal_correto = principal == {"Service": "s3.amazonaws.com"}
     action = statement.get("Action")
-    acao_correta = action == "lambda:InvokeFunction" or (
-        isinstance(action, list) and "lambda:InvokeFunction" in action
-    )
+    acao_correta = action in ("lambda:InvokeFunction", ["lambda:InvokeFunction"])
     condicoes = statement.get("Condition", {})
     return (
         statement.get("Effect") == "Allow"
@@ -486,8 +509,9 @@ def _garantir_notificacao_s3(
     s3: BaseClient,
     bucket: str,
     arn_lambda: str,
+    conta_id: str,
 ) -> None:
-    atual = s3.get_bucket_notification_configuration(Bucket=bucket)
+    atual = s3.get_bucket_notification_configuration(Bucket=bucket, ExpectedBucketOwner=conta_id)
     atualizada, precisa_gravar = _configuracao_notificacao_atualizada(
         atual,
         arn_lambda,
@@ -495,6 +519,7 @@ def _garantir_notificacao_s3(
     if precisa_gravar:
         s3.put_bucket_notification_configuration(
             Bucket=bucket,
+            ExpectedBucketOwner=conta_id,
             NotificationConfiguration=atualizada,
         )
 
@@ -509,27 +534,23 @@ def provisionar_lambdas(
     arquitetura: str,
     diretorio_pacotes: Path,
     retencao_logs_dias: int,
+    modelo: str = MODELO_BEDROCK,
+    guardrail: str | None = None,
 ) -> dict[str, str]:
     _validar_retencao_logs(retencao_logs_dias)
     definicoes = _configuracoes_funcoes(arquitetura, diretorio_pacotes)
     if nome_bucket(conta_id) != bucket:
         raise ValueError("O bucket não corresponde à conta AWS informada.")
     pacotes = _carregar_pacotes(arquitetura, diretorio_pacotes)
-    validar_bucket_existente(s3, bucket)
-
-    papeis = {
-        definicao.nome: _validar_papel(iam, definicao.papel)
-        for definicao in definicoes
-    }
+    validar_bucket_existente(s3, bucket, conta_id)
+    papeis = _validar_papeis(iam, conta_id, definicoes, modelo, guardrail)
 
     for definicao in definicoes:
         _garantir_grupo_logs(logs, definicao.nome, retencao_logs_dias)
 
     arns: dict[str, str] = {}
-    for definicao in (
-        next(item for item in definicoes if item.nome == NOME_PROCESSAMENTO),
-        next(item for item in definicoes if item.nome == NOME_INGESTAO),
-    ):
+    # Atualizar o destino antes da função que o invoca.
+    for definicao in sorted(definicoes, key=lambda d: d.nome != NOME_PROCESSAMENTO):
         arns[definicao.nome] = _criar_ou_atualizar_funcao(
             cliente_lambda,
             definicao,
@@ -537,6 +558,9 @@ def provisionar_lambdas(
             bucket,
             arquitetura,
             pacotes[definicao.nome],
+            s3,
+            modelo,
+            guardrail,
         )
 
     _garantir_permissao_s3(
@@ -545,7 +569,7 @@ def provisionar_lambdas(
         bucket,
         conta_id,
     )
-    _garantir_notificacao_s3(s3, bucket, arns[NOME_INGESTAO])
+    _garantir_notificacao_s3(s3, bucket, arns[NOME_INGESTAO], conta_id)
     return arns
 
 
@@ -568,7 +592,10 @@ def main(argv: list[str] | None = None) -> None:
         type=int,
         help="Obrigatória com --aplicar; ainda não há valor padrão aprovado.",
     )
+    parser.add_argument("--modelo", default=MODELO_BEDROCK)
+    parser.add_argument("--guardrail", metavar="ID:VERSAO")
     args = parser.parse_args(argv)
+    arn_modelo(args.modelo)
     if args.aplicar:
         if args.retencao_logs_dias is None:
             parser.error("--retencao-logs-dias é obrigatório com --aplicar.")
@@ -576,8 +603,8 @@ def main(argv: list[str] | None = None) -> None:
 
     raiz = Path(__file__).resolve().parents[1]
     diretorio_pacotes = raiz / "dist" / "lambda"
-    _carregar_pacotes(args.architecture, diretorio_pacotes)
     if not args.aplicar:
+        _carregar_pacotes(args.architecture, diretorio_pacotes)
         print(
             "Pacotes validados localmente. Nenhuma chamada AWS foi feita. "
             "A retencao do CloudWatch continua pendente."
@@ -605,6 +632,8 @@ def main(argv: list[str] | None = None) -> None:
         args.architecture,
         diretorio_pacotes,
         args.retencao_logs_dias,
+        args.modelo,
+        args.guardrail,
     )
     print(f"Funcoes configuradas: {', '.join(sorted(arns))}.")
     print(f"Bucket: {bucket}; regiao: {sessao.region_name}.")
